@@ -48,7 +48,10 @@ function buildConfig(pa = PA_DEFAULTS) {
     // verde >= minBodyPct e volume 24h >= minVolume24h. O volume 24h só filtra na varredura (candle
     // aberto) — a reconferência do fechamento (confirmBreakout) olha só o candle.
     // firstOfMove: só a 1ª explosão do movimento (2ª/3ª seguidas, como a INITUSDT 09–10/11, ficam de fora).
-    scan: { minBodyPct: pa.minBodyPct, minVolume24h: pa.minVolume24h, firstOfMove: pa.firstOfMove },
+    // requireBreakout: false — TEMPORÁRIO (v1.199.0): não exige fechar acima da máxima dos 20
+    // anteriores (REUSDT 30/11 01:00 BRT: corpo +9%, vol 12×, fechou 0,14% abaixo da máxima e ficou
+    // de fora). Vale na varredura, no fechamento (confirmBreakout herda) e no firstOfMove. Volta: true.
+    scan: { minBodyPct: pa.minBodyPct, minVolume24h: pa.minVolume24h, firstOfMove: pa.firstOfMove, requireBreakout: false },
     // Alvo +targetPct / stop −stopPct do preço comprado (v1.191.0: +15% / −30%; era −15% até
     // v1.190.0). Stop = o mais longe entre −minStopPct% e a metade do candle de explosão.
     // onDrop (v1.193.0): queda de X% depois da compra → alvo vai pra entrada / martingale — vai em
@@ -129,6 +132,7 @@ function journalRules(c, extra = {}) {
     maxActive: c.maxActive,
     minBodyPct: c.scan.minBodyPct,
     minVolume24h: c.scan.minVolume24h,
+    requireBreakout: c.scan.requireBreakout !== false,
     firstOfMove: !!c.scan.firstOfMove,
     entry: c.entry ? `limite −${c.entry.discountPct}% (até ${c.entry.waitHours}h)` : 'a mercado no fechamento do candle',
     targetPct: c.exit.targetPct,

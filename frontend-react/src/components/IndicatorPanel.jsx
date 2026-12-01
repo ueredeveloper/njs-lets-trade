@@ -1825,6 +1825,8 @@ export default function IndicatorPanel({ open, onToggle }) {
             firstOfMove: ind.firstOfMove !== false,
             // Padrão = regra do bot no fechamento (v1.187.0): corpo OU padrão de alta, sem padrão de baixa.
             candlePatterns: ind.candlePatterns !== false,
+            // TEMPORÁRIO (v1.199.0), igual ao bot: não exige fechar acima da máxima dos 20 anteriores.
+            requireBreakout: false,
             minVolume24h: ind.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT,
           });
           console.log('[frontend-react] explosão de alta:', filter.name, '—', filter.list.length, 'moedas');

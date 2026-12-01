@@ -422,7 +422,9 @@ depois de alta, bearish engulfing, tweezer top); senão compra a mercado + OCO r
 **Automático** (`backend/bot/breakout-auto/bullishBreakoutAuto.js`, roda no processo do rsi-momentum,
 `BULLISH_BREAKOUT_AUTO=off` desliga): a cada 15 min varre o 4h; moeda nova → favorito Binance + ordem
 `candle_close` (corpo ≥ 5%, volume 24h ≥ 1M — só na varredura, não no fechamento; 20 USDT (era 25 até v1.191.0), máx. 3 vivas, 1 por moeda por candle; **só a 1ª
-explosão do movimento** — `firstOfMove`: nenhum dos 20 candles anteriores pode ter sido explosão). No fechamento ainda reconfere a explosão
+explosão do movimento** — `firstOfMove`: nenhum dos 20 candles anteriores pode ter sido explosão; **v1.199.0, TEMPORÁRIO:**
+`CONFIG.scan.requireBreakout = false` — o bot NÃO exige fechar acima da máxima dos 20 anteriores, na varredura, no
+fechamento e no firstOfMove; caso REUSDT 30/11 01:00 BRT, fechou 0,14% abaixo. O painel também: Analisar indicadores manda `requireBreakout=false` — filtro sem o `|r` — e a seta do favorito B usa `AUTO_CONFIG.scan`). No fechamento ainda reconfere a explosão
 no candle fechado (`close_condition.confirmBreakout`; **v1.187.0:** se o corpo ficou abaixo de 5% mas o candle
 fechou num padrão de ALTA — `bullishClosePattern` em `candleCloseCondition.js`: hammer, bullish engulfing,
 piercing line, morning star, tweezer bottom, bullish marubozu, three white soldiers — reconfere sem o corpo
