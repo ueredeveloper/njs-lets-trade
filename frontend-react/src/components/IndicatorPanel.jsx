@@ -265,7 +265,8 @@ function buildSummary(value, t) {
     const candle = value.closedOnly ? t('ind.bb_out_candle_closed') : t('ind.bb_out_candle_current');
     const first = value.firstOfMove === false ? 'qualquer explosão' : '1ª explosão';
     const rule = value.candlePatterns === false ? '' : ' ou padrão de alta';
-    return `${t('ind.bullish_breakout')} — corpo ≥ ${value.minBodyPct ?? '5'}%${rule} · volume ≥ ${value.minVolumeRatio ?? '3'}× · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT)} · ${candle} · ${first} · ${ivLabel}`;
+    const brk = value.requireBreakout === true ? ' · rompeu máx. 20' : '';
+    return `${t('ind.bullish_breakout')} — corpo ≥ ${value.minBodyPct ?? '5'}%${rule} · volume ≥ ${value.minVolumeRatio ?? '3'}× · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT)}${brk} · ${candle} · ${first} · ${ivLabel}`;
   }
   if (type === 'movingAverage') {
     const len = value.length ?? '200';
@@ -701,6 +702,12 @@ function IndicatorRow({ value, onChange }) {
               title="Regra do bot no fechamento do candle: corpo ≥ X% OU padrão de alta (martelo, engolfo, marubozu… — com a máxima tendo passado de X%), e nunca padrão de baixa (estrela cadente, enforcado, engolfo de baixa…). Só muda o candle FECHADO — use com 'Último fechado' pra ver o que o bot compraria.">
               <option value="bot">Corpo ou padrão de alta</option>
               <option value="body">Só corpo</option>
+            </select>
+            <select className={sel} value={value.requireBreakout === true ? 'yes' : 'no'}
+              onChange={(e) => onChange({ ...value, requireBreakout: e.target.value === 'yes' })}
+              title="Rompimento: o candle tem que FECHAR acima da máxima dos 20 candles anteriores. Desligado = padrão do bot desde v1.199.0">
+              <option value="no">Sem rompimento</option>
+              <option value="yes">Rompeu a máx. 20</option>
             </select>
           </>
         )}
@@ -1825,8 +1832,8 @@ export default function IndicatorPanel({ open, onToggle }) {
             firstOfMove: ind.firstOfMove !== false,
             // Padrão = regra do bot no fechamento (v1.187.0): corpo OU padrão de alta, sem padrão de baixa.
             candlePatterns: ind.candlePatterns !== false,
-            // TEMPORÁRIO (v1.199.0), igual ao bot: não exige fechar acima da máxima dos 20 anteriores.
-            requireBreakout: false,
+            // Padrão (v1.199.0) = bot: não exige fechar acima da máxima dos 20 anteriores.
+            requireBreakout: ind.requireBreakout === true,
             minVolume24h: ind.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT,
           });
           console.log('[frontend-react] explosão de alta:', filter.name, '—', filter.list.length, 'moedas');

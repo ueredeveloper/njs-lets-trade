@@ -34,10 +34,22 @@ describe('exitLevels — alvo/stop sobre o preço comprado, stop na metade do ca
   test('config padrão: 20 USDT, máx. 3 ordens, 4h, corpo >= 5%, volume 24h >= 1M, só 1ª explosão, compra no fechamento', () => {
     expect(CONFIG).toMatchObject({
       interval: '4h', usdt: 20, maxActive: 3,
-      scan: { minBodyPct: 5, minVolume24h: 1_000_000, firstOfMove: true },
+      scan: {
+        minBodyPct: 5, minVolume24h: 1_000_000, firstOfMove: true,
+        minVolumeRatio: 3, minClosePos: 0.4, requireBreakout: false,
+      },
       exit: { targetPct: 15, minStopPct: 30 },
       regime: { topGainers: 40, btcEma20_1dRising: true },
     });
     expect(CONFIG.entry).toBeNull();
+  });
+
+  test('volume N×, fechamento no alto e rompimento vêm da config do painel', () => {
+    const { buildConfig } = require('../bot/breakout-auto/bullishBreakoutAuto');
+    const { normalizePriceActionConfig } = require('../bot/breakout-auto/priceActionConfig');
+    const c = buildConfig(normalizePriceActionConfig({ minVolumeRatio: 2, minClosePos: 0.6, requireBreakout: true }));
+    expect(c.scan).toMatchObject({ minVolumeRatio: 2, minClosePos: 0.6, requireBreakout: true });
+    expect(normalizePriceActionConfig({ minVolumeRatio: 999, minClosePos: -1 }))
+      .toMatchObject({ minVolumeRatio: 50, minClosePos: 0, requireBreakout: false });
   });
 });

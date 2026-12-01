@@ -29,6 +29,12 @@ const DEFAULTS = Object.freeze({
   minBodyPct: 5,
   minVolume24h: 1_000_000,
   firstOfMove: true,
+  // v1.200.0 — critérios do candle que eram fixos no scanner (bullishBreakoutScanner.js#DEFAULTS):
+  // volume do candle >= N× a média dos 20 anteriores, fechamento na parte de cima do range (0–1) e
+  // rompimento (fechar acima da máxima dos 20 anteriores — desligado desde v1.199.0, caso REUSDT 30/11).
+  minVolumeRatio: 3,
+  minClosePos: 0.4,
+  requireBreakout: false,
   // Padrões de ALTA que liberam a entrada com corpo abaixo do mínimo (v1.187.0) — todos por padrão.
   // Lista vazia = só a regra do corpo.
   bullishPatterns: [...BULLISH_PATTERNS],
@@ -57,6 +63,9 @@ function normalizePriceActionConfig(raw = {}) {
     minBodyPct: num(raw.minBodyPct, d.minBodyPct, 0.5, 50),
     minVolume24h: num(raw.minVolume24h, d.minVolume24h, 0, 1e10),
     firstOfMove: bool(raw.firstOfMove, d.firstOfMove),
+    minVolumeRatio: num(raw.minVolumeRatio, d.minVolumeRatio, 1, 50),
+    minClosePos: num(raw.minClosePos, d.minClosePos, 0, 1),
+    requireBreakout: bool(raw.requireBreakout, d.requireBreakout),
     bullishPatterns: Array.isArray(raw.bullishPatterns)
       ? BULLISH_PATTERNS.filter((p) => raw.bullishPatterns.includes(p))
       : [...d.bullishPatterns],

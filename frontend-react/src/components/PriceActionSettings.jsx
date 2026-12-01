@@ -29,6 +29,7 @@ const REGIME_FIELDS = [
 
 // Volume 24h mínimo (USDT) — entrada e ranking de alta. Padrão 1M. Sempre em milhões: 0,5M · 1M · 2M …
 const VOLUME_OPTIONS = [0, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000];
+const VOLUME_RATIO_OPTIONS = [1.5, 2, 3, 5, 10];
 const volLabel = (v) => (v === 0 ? 'sem mínimo' : `${String(+(v / 1e6).toFixed(3)).replace('.', ',')}M`);
 const TOP_OPTIONS = [10, 20, 40];
 
@@ -196,6 +197,17 @@ export default function PriceActionSettings({ open, inp }) {
                 .map((v) => <option key={v} value={v}>{volLabel(v)}</option>)}
             </select>
           </Field>
+          <Field label="Volume do candle (× média 20)">
+            <select className={field} value={cfg.minVolumeRatio ?? 3} onChange={(e) => patch({ minVolumeRatio: Number(e.target.value) })}>
+              {(VOLUME_RATIO_OPTIONS.includes(cfg.minVolumeRatio ?? 3) ? VOLUME_RATIO_OPTIONS : [...VOLUME_RATIO_OPTIONS, cfg.minVolumeRatio].sort((a, b) => a - b))
+                .map((v) => <option key={v} value={v}>≥ {v}×</option>)}
+            </select>
+          </Field>
+          <Field label="Fechamento no alto (% do range)">
+            <input type="number" min={0} max={100} step={5} className={field}
+              value={Math.round((cfg.minClosePos ?? 0.4) * 100)}
+              onChange={(e) => patch({ minClosePos: num(e.target.value) / 100 })} />
+          </Field>
           <Field label="Valor por ordem (USDT)">
             <input type="number" min={6} step={1} className={field} value={cfg.usdt}
               onChange={(e) => patch({ usdt: num(e.target.value) })} />
@@ -207,6 +219,8 @@ export default function PriceActionSettings({ open, inp }) {
         </div>
         <div className="mt-2">
           <Check checked={cfg.firstOfMove} onChange={(v) => patch({ firstOfMove: v })} label="Só a 1ª explosão do movimento" />
+          <Check checked={!!cfg.requireBreakout} onChange={(v) => patch({ requireBreakout: v })}
+            label="Exigir rompimento" hint="fechar acima da máxima dos 20 candles anteriores" />
         </div>
         <p className="text-[10px] text-p5/40 mt-1 leading-relaxed">Compra a mercado no fechamento do candle: corpo ≥ mínimo ou padrão de alta, nunca padrão de baixa.</p>
       </Card>

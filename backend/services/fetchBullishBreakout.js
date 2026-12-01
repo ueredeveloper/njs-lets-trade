@@ -4,7 +4,9 @@ const router = require('express').Router();
 const supabase = require('../supabase/client');
 const fetchKlines = require('../binance/fetchKlines');
 const { getBullishBreakouts, findBreakoutSignals, normalizeOptions } = require('../market/bullishBreakoutScanner');
-const { CONFIG: AUTO_CONFIG, SOURCE: AUTO_SOURCE } = require('../bot/breakout-auto/bullishBreakoutAuto');
+const { CONFIG: AUTO_CONFIG, SOURCE: AUTO_SOURCE, buildConfig: buildAutoConfig } = require('../bot/breakout-auto/bullishBreakoutAuto');
+const { loadPriceActionConfig } = require('../bot/breakout-auto/priceActionConfig');
+const { sbReq } = require('../bot/shared/supabaseRest');
 const { bullishClosePattern, intervalMs } = require('../bot/shared/candleCloseCondition');
 
 // GET /services/bullish-breakout?interval=4h&minBodyPct=5&minVolumeRatio=3&minClosePos=0.4
@@ -55,7 +57,10 @@ router.get('/bullish-breakout/signals', async (req, res) => {
   if (!/^[A-Z0-9]{2,30}$/.test(symbol)) return res.status(400).json({ error: 'symbol obrigatório' });
   const limit = Math.min(1000, Math.max(50, Number(req.query.limit) || 300));
   try {
-    const opts = normalizeOptions({ interval: AUTO_CONFIG.interval, ...AUTO_CONFIG.scan });
+    // Critérios SALVOS no painel (Configurações → Price action), os mesmos que o bot relê a cada varredura.
+    const pa = await loadPriceActionConfig(sbReq, process.env.SUPABASE_DEFAULT_USER_ID);
+    const autoScan = buildAutoConfig(pa).scan;
+    const opts = normalizeOptions({ interval: AUTO_CONFIG.interval, ...autoScan });
     const [candles, ordersRes] = await Promise.all([
       fetchKlines(symbol, opts.interval, limit),
       supabase.from('manual_oco_orders')
