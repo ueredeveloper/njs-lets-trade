@@ -6,15 +6,58 @@ const fetchKlines = require('../binance/fetchKlines');
 const { getBullishBreakouts, findBreakoutSignals, normalizeOptions } = require('../market/bullishBreakoutScanner');
 const { CONFIG: AUTO_CONFIG, SOURCE: AUTO_SOURCE, buildConfig: buildAutoConfig } = require('../bot/breakout-auto/bullishBreakoutAuto');
 const { loadPriceActionConfig } = require('../bot/breakout-auto/priceActionConfig');
+const { checkMarketRegime } = require('../bot/breakout-auto/marketRegime');
 const { sbReq } = require('../bot/shared/supabaseRest');
 const { bullishClosePattern, intervalMs } = require('../bot/shared/candleCloseCondition');
 
 // GET /services/bullish-breakout?interval=4h&minBodyPct=5&minVolumeRatio=3&minClosePos=0.4
 //   &lookback=20&withinCandles=1&requireBreakout=true&closedOnly=false&minVolume24h=1000000
 // Todos opcionais (padrões em bullishBreakoutScanner.js#DEFAULTS). Devolve { name, list, meta }.
+//   Filtros de mercado do bot (marketRegime.js), opcionais: btcEma50_4h, coinEma20_1d, coinMacd4h,
+//   btcEma20_1dRising (=true), topGainers (N, 0 = off), regimeMinVolume24h. Conferidos SÓ nas moedas que
+//   explodiram, no estado de agora (candle aberto) ou no fechamento do candle (fechado) — igual ao bot.
 router.get('/bullish-breakout', async (req, res) => {
   try {
-    res.json(await getBullishBreakouts(req.query));
+    const result = await getBullishBreakouts(req.query);
+    const q = req.query;
+    const flag = (k) => q[k] === 'true' || q[k] === '1';
+    const regime = {
+      btcEma50_4h: flag('btcEma50_4h'),
+      coinEma20_1d: flag('coinEma20_1d'),
+      coinMacd4h: flag('coinMacd4h'),
+      btcEma20_1dRising: flag('btcEma20_1dRising'),
+      topGainers: Math.max(0, Math.trunc(Number(q.topGainers) || 0)),
+      minVolume24h: Number.isFinite(Number(q.regimeMinVolume24h)) && q.regimeMinVolume24h !== '' && q.regimeMinVolume24h != null ? Math.max(0, Number(q.regimeMinVolume24h)) : 1_000_000,
+    };
+    const anyRegime = regime.btcEma50_4h || regime.coinEma20_1d || regime.coinMacd4h
+      || regime.btcEma20_1dRising || regime.topGainers > 0;
+    if (!anyRegime || !result.list.length) return res.json(result);
+
+    const ivMs = intervalMs(result.meta.options.interval);
+    const now = Date.now();
+    const refused = {};
+    const breakouts = { ...result.meta.breakouts };
+    const kept = [];
+    for (const symbol of result.list) {
+      const b = breakouts[symbol];
+      const at = b?.closed ? b.openTime + ivMs : now;
+      const rg = await checkMarketRegime(symbol, at, regime);
+      if (rg.ok) {
+        kept.push(symbol);
+        breakouts[symbol] = { ...b, regime: rg.details };
+      } else {
+        refused[symbol] = rg.reason;
+        delete breakouts[symbol];
+      }
+    }
+    const tags = [regime.btcEma50_4h && 'B50', regime.coinEma20_1d && 'E20d', regime.coinMacd4h && 'MACD',
+      regime.btcEma20_1dRising && 'BTCd', regime.topGainers > 0 && `T${regime.topGainers}`].filter(Boolean);
+    res.json({
+      ...result,
+      name: `${result.name}|${tags.join('+')}`,
+      list: kept,
+      meta: { ...result.meta, breakouts, regime, regimeRefused: refused },
+    });
   } catch (err) {
     const badRequest = /inválido|deve estar/.test(err.message);
     if (!badRequest) console.error('[bullish-breakout]', err.message);
@@ -29,7 +72,8 @@ router.get('/bullish-breakout', async (req, res) => {
 const marketStateCache = new Map();
 router.get('/bullish-breakout/market-state', async (req, res) => {
   const topGainers = Math.min(100, Math.max(1, Math.trunc(Number(req.query.topGainers) || 40)));
-  const minVolume24h = Math.max(0, Number(req.query.minVolume24h) || 1_000_000);
+  const rawMv = req.query.minVolume24h;
+  const minVolume24h = rawMv != null && rawMv !== '' && Number.isFinite(Number(rawMv)) ? Math.max(0, Number(rawMv)) : 1_000_000; // 0 = sem mínimo
   const key = `${topGainers}|${minVolume24h}`;
   const hit = marketStateCache.get(key);
   if (hit && Date.now() - hit.at < 3 * 60_000 && req.query.fresh !== '1') return res.json(hit.data);
@@ -59,8 +103,8 @@ router.get('/bullish-breakout/signals', async (req, res) => {
   try {
     // Critérios SALVOS no painel (Configurações → Price action), os mesmos que o bot relê a cada varredura.
     const pa = await loadPriceActionConfig(sbReq, process.env.SUPABASE_DEFAULT_USER_ID);
-    const autoScan = buildAutoConfig(pa).scan;
-    const opts = normalizeOptions({ interval: AUTO_CONFIG.interval, ...autoScan });
+    const autoCfg = buildAutoConfig(pa);
+    const opts = normalizeOptions({ interval: AUTO_CONFIG.interval, ...autoCfg.scan, bullishPatterns: autoCfg.bullishPatterns });
     const [candles, ordersRes] = await Promise.all([
       fetchKlines(symbol, opts.interval, limit),
       supabase.from('manual_oco_orders')

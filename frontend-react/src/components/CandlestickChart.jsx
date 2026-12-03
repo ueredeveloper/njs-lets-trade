@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useI18n } from '../i18n';
 import ReactECharts from 'echarts-for-react';
 import { useCurrency } from '../contexts/CurrencyContext';
-import { fetchCandlesticksAndCloud, fetchGateTrades, fetchBinanceTrades, fetchChartAdaptiveBands, fetchBollingerBandRecovery, DEFAULT_CANDLE_LIMIT, getBollingerMedianTrendConfig, fetchRsiThresholdBacktest, getRsiMomentumConfig, getRsiMomentumCuratedBot, getRsiMomentumCuratedList, addRsiMomentumCuratedBot } from '../services/api';
+import { fetchCandlesticksAndCloud, fetchGateTrades, fetchBinanceTrades, fetchChartAdaptiveBands, fetchBollingerBandRecovery, DEFAULT_CANDLE_LIMIT, getBollingerMedianTrendConfig, fetchRsiThresholdBacktest, getRsiMomentumConfig, getRsiMomentumCuratedBot, getRsiMomentumCuratedList, addRsiMomentumCuratedBot, getPriceActionConfig } from '../services/api';
 import { buildMarkersFromExchangeTrades, attachPnlToExchangeTrades, isVwapBandsEntry, isBollingerBandsEntry, resolveBollingerBandsPermFilter } from '../utils/multitradeChart';
 import { computeVwapSlopeFlags } from '../utils/vwapSlopeHighlight';
 import { buildTrailingStopSeries, resolveChartStopLoss, resolveChartTarget, computeStopLossFloor } from '../utils/trailingStopLoss';
@@ -19,8 +19,43 @@ const BREAKEVEN_DROP_PCT = 15;
 // Valor de cada entrada da caixa Price action (= bot da Explosão de Alta) — base do P&L em USDT e do
 // valor da 2ª compra do martingale (20, 40, 60…).
 const PA_ENTRY_USD = 20;
+
+/**
+ * Parâmetros da caixa Price action = como o bot está rodando (config salva em Configurações → Price
+ * action, priceActionConfig.js). O ranking de alta 24h (topGainers) não tem histórico — não é simulado.
+ */
+function botToPaParams(pa) {
+  const od = pa?.onDrop ?? {};
+  const dropOn = od.mode === 'breakeven' || od.mode === 'martingale';
+  return {
+    signalRule: 'bot',
+    entryMode: 'close',
+    minBodyPct: Number(pa.minBodyPct ?? 5),
+    minVolumeRatio: Number(pa.minVolumeRatio ?? 0),
+    minClosePos: Number(pa.minClosePos ?? 0.4),
+    requireBreakout: pa.requireBreakout === true,
+    firstOfMove: pa.firstOfMove !== false,
+    bullishPatterns: Array.isArray(pa.bullishPatterns) ? [...pa.bullishPatterns] : null,
+    targetPct: Number(pa.targetPct ?? 15),
+    stopPct: Math.max(MANUAL_OCO_MIN_STOP_PCT, Number(pa.stopPct ?? 30)),
+    stopMode: 'candleMid',
+    regime: {
+      btcEma50_4h: !!pa.regime?.btcEma50_4h,
+      coinEma20_1d: !!pa.regime?.coinEma20_1d,
+      coinMacd4h: !!pa.regime?.coinMacd4h,
+      btcEma20_1dRising: !!pa.regime?.btcEma20_1dRising,
+    },
+    topGainers: Number(pa.regime?.topGainers ?? 0),
+    bearGuard: 'off',
+    breakevenDropPct: dropOn ? Number(od.dropPct ?? BREAKEVEN_DROP_PCT) : 0,
+    dropReinforce: od.mode === 'martingale',
+    reinforceMult: od.mode === 'martingale' ? Number(od.martingaleUsdt ?? PA_ENTRY_USD) / Number(pa.usdt || PA_ENTRY_USD) : 1,
+    reinforceStopPct: Number(od.martingaleStopPct ?? 15),
+  };
+}
 import { patternPt, BULLISH_PATTERN_WHY } from '../utils/candlePatterns';
-import { REGIME_OPTIONS, BEAR_GUARD_OPTIONS, regimeNeeds } from '../utils/priceActionRegime';
+import { regimeNeeds, regimeFlags, regimeActive } from '../utils/priceActionRegime';
+import { BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
 import { buildOcoSuggester } from '../utils/ocoSuggest';
 import convertOpenTime from '../utils/convertOpenTime';
 import Tooltip from './Tooltip';
@@ -3499,6 +3534,21 @@ export default function CandlestickChart() {
   useEffect(() => {
     try { localStorage.setItem('chartPriceActionParams.v2', JSON.stringify(paParams)); } catch { /* sem storage */ }
   }, [paParams]);
+  // v1.201.0: a caixa abre com as regras de como o bot está rodando (config salva) — aplicadas 1× ao
+  // montar, por cima do que ficou no navegador; "↺" volta pra elas.
+  const [paBotParams, setPaBotParams] = useState(null);
+  // Queda que dispara 'alvo na entrada'/martingale: a do bot (onDrop.dropPct) ou 15%.
+  const paDropPct = paBotParams?.breakevenDropPct || BREAKEVEN_DROP_PCT;
+  useEffect(() => {
+    let cancelled = false;
+    getPriceActionConfig().then((pa) => {
+      if (cancelled || !pa) return;
+      const bp = botToPaParams(pa);
+      setPaBotParams(bp);
+      setPaParams((p) => ({ ...p, ...bp }));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   function clearMeasureAutoHide() {
     if (measureClearTimeoutRef.current) {
@@ -5872,11 +5922,13 @@ export default function CandlestickChart() {
   const [paRegimeCtx, setPaRegimeCtx] = useState({ key: null, fromMs: null, data: {} });
   const paRegime = paParams.regime ?? 'off';
   const paBearGuard = paParams.bearGuard ?? 'off';
-  const paFilterOn = paRegime !== 'off' || paBearGuard !== 'off';
+  // regime = objeto com os 4 filtros do bot (v1.201.0) ou um modo antigo em string.
+  const paFlags = regimeFlags(paRegime, paBearGuard);
+  const paFilterOn = regimeActive(paRegime, paBearGuard);
   const paRegimeFromMs = analysisBox ? Math.floor(analysisBox.fromMs / 3_600_000) * 3_600_000 : null;
   // Candles do filtro já buscados servem pra esta caixa? Mesma moeda/filtros e buscados a partir de
   // um início igual ou ANTERIOR ao da caixa (vão até "agora") — arrastar a caixa pra direita não refaz.
-  const paRegimeKey = `${selectedChart?.symbol}|${paRegime}|${paBearGuard}`;
+  const paRegimeKey = `${selectedChart?.symbol}|${JSON.stringify(paFlags)}`;
   const paRegimeReady = paRegimeCtx.key === paRegimeKey && paRegimeCtx.fromMs != null
     && paRegimeFromMs != null && paRegimeCtx.fromMs <= paRegimeFromMs;
   useEffect(() => {
@@ -7109,8 +7161,10 @@ export default function CandlestickChart() {
             </>
             )}
             <BoxIconButton
-              onClick={() => setPaParams({ ...PRICE_ACTION_DEFAULTS, regime: paParams.regime ?? 'off', bearGuard: paParams.bearGuard ?? 'off', breakevenDropPct: paParams.breakevenDropPct ?? 0, dropReinforce: !!paParams.dropReinforce, reinforceMult: paParams.reinforceMult ?? 1 })}
-              title="Voltar ao padrão (sinal = corpo ≥ 5% ou padrão de alta, alvo +15%, entrada no fechamento do candle do sinal, stop −15%)"
+              onClick={() => setPaParams(paBotParams
+                ? { ...PRICE_ACTION_DEFAULTS, ...paBotParams }
+                : { ...PRICE_ACTION_DEFAULTS, regime: paParams.regime ?? 'off', bearGuard: paParams.bearGuard ?? 'off', breakevenDropPct: paParams.breakevenDropPct ?? 0, dropReinforce: !!paParams.dropReinforce, reinforceMult: paParams.reinforceMult ?? 1 })}
+              title="Voltar ao padrão do bot (Configurações → Price action: corpo, volume, fechamento, rompimento, 1ª explosão, padrões, filtros de mercado, alvo/stop e regra de queda)"
             >
               ↺
             </BoxIconButton>
@@ -7120,15 +7174,15 @@ export default function CandlestickChart() {
               value={(paParams.breakevenDropPct ?? 0) > 0 ? (paParams.dropReinforce ? 'martingale' : 'on') : 'off'}
               onChange={(v) => setPaParams((p) => ({
                 ...p,
-                breakevenDropPct: v === 'off' ? 0 : BREAKEVEN_DROP_PCT,
+                breakevenDropPct: v === 'off' ? 0 : paDropPct,
                 dropReinforce: v === 'martingale',
               }))}
-              title={`O que fazer se, depois de entrar, a moeda cair ${BREAKEVEN_DROP_PCT}% ou mais (sem bater o stop)`}
+              title={`O que fazer se, depois de entrar, a moeda cair ${paDropPct}% ou mais (sem bater o stop)`}
               className="flex-1"
               options={[
                 { value: 'off', label: 'alvo normal', title: `Alvo fixo em +alvo% (sem mudar)` },
-                { value: 'on', label: `alvo na entrada −${BREAKEVEN_DROP_PCT}%`, title: `Caiu ${BREAKEVEN_DROP_PCT}% depois de entrar → alvo = preço de entrada (o stop continua igual)` },
-                { value: 'martingale', label: `martingale −${BREAKEVEN_DROP_PCT}%`, title: `Caiu ${BREAKEVEN_DROP_PCT}% depois de entrar → o alvo da 1ª compra vai pro preço de entrada e COMPRA DE NOVO (valor ao lado). Alvo da 2ª = preço da 1ª entrada; stop da 2ª = −15% do preço dela. A 1ª mantém o stop dela (−stop%).` },
+                { value: 'on', label: `alvo na entrada −${paDropPct}%`, title: `Caiu ${paDropPct}% depois de entrar → alvo = preço de entrada (o stop continua igual)` },
+                { value: 'martingale', label: `martingale −${paDropPct}%`, title: `Caiu ${paDropPct}% depois de entrar → o alvo da 1ª compra vai pro preço de entrada e COMPRA DE NOVO (valor ao lado). Alvo da 2ª = preço da 1ª entrada; stop da 2ª = −15% do preço dela. A 1ª mantém o stop dela (−stop%).` },
               ]}
             />
             {(paParams.breakevenDropPct ?? 0) > 0 && paParams.dropReinforce && (
@@ -7144,29 +7198,76 @@ export default function CandlestickChart() {
               </BoxSelect>
             )}
           </div>
-          <div className="flex items-center justify-between gap-1">
-            <BoxSelect
-              value={paRegime}
-              onChange={(e) => setPaParams((p) => ({ ...p, regime: e.target.value }))}
-              title={'Filtro de regime no fechamento do candle do sinal (só candles já fechados):\n'
-                + '• BTC > EMA50 4h — o mercado em alta\n'
-                + '• BTC + MACD 4h — e o histograma MACD(12,26,9) 4h da moeda positivo\n'
-                + '• BTC + EMA20 1d — e a moeda fechou acima da EMA20 no diário\n'
-                + '• BTC + EMA20 1d + MACD 4h — as três juntas\n'
-                + 'Estudo 67 moedas 4h (26/06→18/11): sem filtro +0,49%/trade; BTC +1,65%; BTC+MACD +2,32%; BTC+EMA20 1d +1,67%. 1000 candles, 50 moedas: BTC+EMA20 1d 54% / +1,28%; + MACD 4h 58% / +2,30%. Sinal barrado aparece em "Recusado".'}
-              className={`flex-1 ${paRegime !== 'off' ? 'text-sky-300' : ''}`}
-            >
-              {REGIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </BoxSelect>
-            <BoxSelect
-              value={paBearGuard}
-              onChange={(e) => setPaParams((p) => ({ ...p, bearGuard: e.target.value }))}
-              title={'Detector de período de baixa (combina com o regime): só entra com a EMA20 diária do BTC subindo (último 1d fechado > o de 5 dias antes).\n'
-                + 'Estudo 77 moedas, 1000 candles 4h, alvo +15%, regime BTC+EMA20 1d+MACD 4h: stop −30% de +4,07% pra +5,61%/trade (outubro de −7,7% pra −2,1%); stop −20% +4,35%. Reage com atraso: a virada ainda pega trades abertos antes dela.'}
-              className={`flex-1 ${paBearGuard !== 'off' ? 'text-sky-300' : ''}`}
-            >
-              {BEAR_GUARD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </BoxSelect>
+          {(paParams.signalRule ?? 'bot') === 'bot' && (
+            // Critérios da Explosão de Alta do bot (v1.201.0) — padrão = config salva do bot.
+            <div className="flex items-center justify-between gap-1">
+              <BoxSelect
+                value={String(paParams.minVolumeRatio ?? 0)}
+                onChange={(e) => setPaParams((p) => ({ ...p, minVolumeRatio: Number(e.target.value) }))}
+                title="Volume do candle do sinal ≥ N× a média dos 20 anteriores (bot)"
+                className="flex-1"
+              >
+                {[...new Set([0, 1.5, 2, 3, 5, 10, Number(paParams.minVolumeRatio ?? 0)])].sort((a, b) => a - b)
+                  .map((n) => <option key={n} value={String(n)}>{n ? `vol ≥ ${n}×` : 'vol: off'}</option>)}
+              </BoxSelect>
+              <BoxSelect
+                value={String(paParams.minClosePos ?? 0)}
+                onChange={(e) => setPaParams((p) => ({ ...p, minClosePos: Number(e.target.value) }))}
+                title="Fechamento no alto: fechou acima de X% do range (mínima→máxima) do candle"
+                className="flex-1"
+              >
+                {[...new Set([0, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, Number(paParams.minClosePos ?? 0)])].sort((a, b) => a - b)
+                  .map((n) => <option key={n} value={String(n)}>{n ? `fecha ≥ ${Math.round(n * 100)}%` : 'fecha: off'}</option>)}
+              </BoxSelect>
+              <BoxSegmented
+                value={paParams.requireBreakout ? 'on' : 'off'}
+                onChange={(v) => setPaParams((p) => ({ ...p, requireBreakout: v === 'on' }))}
+                title="Rompimento: fechar acima da máxima dos 20 candles anteriores"
+                options={[{ value: 'off', label: 'sem romp.' }, { value: 'on', label: 'rompeu' }]}
+              />
+              <BoxSegmented
+                value={paParams.firstOfMove ? 'first' : 'any'}
+                onChange={(v) => setPaParams((p) => ({ ...p, firstOfMove: v === 'first' }))}
+                title="1ª explosão: ignora o sinal se algum dos 20 candles anteriores já foi explosão"
+                options={[{ value: 'first', label: '1ª' }, { value: 'any', label: 'todas' }]}
+              />
+            </div>
+          )}
+          {(paParams.signalRule ?? 'bot') === 'bot' && (
+            <div className="flex flex-wrap items-center gap-0.5" title="Padrões de alta que liberam o sinal com corpo abaixo do mínimo (padrão de baixa sempre barra)">
+              {BULLISH_PATTERN_FIELDS.map((f) => {
+                const list = Array.isArray(paParams.bullishPatterns) ? paParams.bullishPatterns : BULLISH_PATTERN_FIELDS.map((x) => x.key);
+                const on = list.includes(f.key);
+                return (
+                  <button key={f.key} type="button" title={f.hint}
+                    className={`text-[9px] rounded px-1 border ${on ? 'border-emerald-500 text-emerald-300' : 'border-slate-600 text-slate-500'}`}
+                    onClick={() => setPaParams((p) => ({
+                      ...p,
+                      bullishPatterns: BULLISH_PATTERN_FIELDS.map((x) => x.key).filter((k) => (k === f.key ? !on : list.includes(k))),
+                    }))}
+                  >{f.label}</button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-0.5">
+            {REGIME_FIELDS.map((f) => (
+              <button key={f.key} type="button" title={`${f.hint} — no fechamento do candle do sinal, só candles já fechados. Sinal barrado aparece em "Recusado".`}
+                className={`text-[9px] rounded px-1 border ${paFlags[f.key] ? 'border-sky-500 text-sky-300' : 'border-slate-600 text-slate-500'}`}
+                onClick={() => setPaParams((p) => ({ ...p, regime: { ...regimeFlags(p.regime, p.bearGuard), [f.key]: !paFlags[f.key] }, bearGuard: 'off' }))}
+              >{f.label}</button>
+            ))}
+            <BoxSegmented
+              value={paParams.stopMode === 'candleMid' ? 'mid' : 'pct'}
+              onChange={(v) => setPaParams((p) => ({ ...p, stopMode: v === 'mid' ? 'candleMid' : 'pct' }))}
+              title="Stop: só −stop% ou (bot) o mais longe entre −stop% e a metade do candle do sinal"
+              options={[{ value: 'pct', label: 'stop %' }, { value: 'mid', label: 'stop % / meio' }]}
+            />
+            {Number(paParams.topGainers) > 0 && (
+              <span className="text-[9px] text-slate-500" title="O bot também exige a moeda entre as maiores altas 24h — sem histórico do ranking, a caixa não simula esse filtro">
+                top {paParams.topGainers} altas: não simulado
+              </span>
+            )}
             {paFilterOn && (paSim?.regimePending || paSim?.status === 'loading') && (
               <span className="text-[9px] text-amber-300 whitespace-nowrap" title="Candles do BTC/da moeda ainda carregando (ou indisponíveis) — sinais sem dado passam">carregando…</span>
             )}

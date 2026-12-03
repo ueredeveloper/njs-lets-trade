@@ -32,14 +32,35 @@ export const BEAR_GUARD_OPTIONS = [
 const H4 = 4 * 3_600_000;
 const D1 = 86_400_000;
 
-/** Quais séries o modo precisa: { btc4h, coin4h, coin1d, btc1d } (true = buscar). */
-export function regimeNeeds(regime, bearGuard = 'off') {
+/**
+ * Filtros independentes, iguais aos do bot (backend/bot/breakout-auto/marketRegime.js, v1.201.0):
+ * `regime` pode ser um OBJETO { btcEma50_4h, coinEma20_1d, coinMacd4h, btcEma20_1dRising } ou um dos
+ * modos antigos em string (+ bearGuard 'btcE20' = btcEma20_1dRising).
+ */
+export function regimeFlags(regime, bearGuard = 'off') {
+  if (regime && typeof regime === 'object') {
+    return {
+      btcEma50_4h: !!regime.btcEma50_4h,
+      coinEma20_1d: !!regime.coinEma20_1d,
+      coinMacd4h: !!regime.coinMacd4h,
+      btcEma20_1dRising: !!regime.btcEma20_1dRising || bearGuard === 'btcE20',
+    };
+  }
   return {
-    btc1d: bearGuard === 'btcE20',
-    btc4h: regime === 'btc' || regime === 'btcMacd' || regime === 'btcD1' || regime === 'btcD1Macd',
-    coin4h: regime === 'btcMacd' || regime === 'btcD1Macd',
-    coin1d: regime === 'btcD1' || regime === 'btcD1Macd',
+    btcEma50_4h: regime === 'btc' || regime === 'btcMacd' || regime === 'btcD1' || regime === 'btcD1Macd',
+    coinEma20_1d: regime === 'btcD1' || regime === 'btcD1Macd',
+    coinMacd4h: regime === 'btcMacd' || regime === 'btcD1Macd',
+    btcEma20_1dRising: bearGuard === 'btcE20',
   };
+}
+
+/** Algum filtro ligado? */
+export const regimeActive = (regime, bearGuard = 'off') => Object.values(regimeFlags(regime, bearGuard)).some(Boolean);
+
+/** Quais séries o filtro precisa: { btc4h, coin4h, coin1d, btc1d } (true = buscar). */
+export function regimeNeeds(regime, bearGuard = 'off') {
+  const f = regimeFlags(regime, bearGuard);
+  return { btc1d: f.btcEma20_1dRising, btc4h: f.btcEma50_4h, coin4h: f.coinMacd4h, coin1d: f.coinEma20_1d };
 }
 
 /** EMA semeada com a SMA dos `period` primeiros (igual ao technicalindicators). */
@@ -85,9 +106,8 @@ function lastClosedIdx(cs, iv, t) {
  * carregando). Devolve (closeMs) => { ok: boolean, reason?: string, pending?: true }.
  */
 export function buildRegimeCheck(regime, ctx = {}, bearGuard = 'off') {
-  const useRegime = !!regime && regime !== 'off';
-  if (!useRegime && bearGuard !== 'btcE20') return () => ({ ok: true });
-  const need = regimeNeeds(useRegime ? regime : 'off', bearGuard);
+  if (!regimeActive(regime, bearGuard)) return () => ({ ok: true });
+  const need = regimeNeeds(regime, bearGuard);
   const bd = norm(ctx.btc1d);
   const bdEma = need.btc1d ? ema(bd.map((c) => c.close), 20) : [];
   const btc = norm(ctx.btc4h);
@@ -106,10 +126,11 @@ export function buildRegimeCheck(regime, ctx = {}, bearGuard = 'off') {
       if (j < 5 || bdEma[j] == null || bdEma[j - 5] == null) return { ok: true, pending: true };
       if (!(bdEma[j] > bdEma[j - 5])) return { ok: false, reason: 'baixa: EMA20 1d BTC caindo' };
     }
-    if (!useRegime) return { ok: true };
-    const b = lastClosedIdx(btc, H4, closeMs);
-    if (b < 0 || btcEma[b] == null) return { ok: true, pending: true };
-    if (!(btc[b].close > btcEma[b])) return { ok: false, reason: 'BTC < EMA50 4h' };
+    if (need.btc4h) {
+      const b = lastClosedIdx(btc, H4, closeMs);
+      if (b < 0 || btcEma[b] == null) return { ok: true, pending: true };
+      if (!(btc[b].close > btcEma[b])) return { ok: false, reason: 'BTC < EMA50 4h' };
+    }
     if (need.coin4h) {
       const i = lastClosedIdx(c4, H4, closeMs);
       if (i < 0 || hist[i] == null) return { ok: true, pending: true };

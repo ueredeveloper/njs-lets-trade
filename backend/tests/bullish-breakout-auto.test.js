@@ -31,12 +31,12 @@ describe('exitLevels — alvo/stop sobre o preço comprado, stop na metade do ca
     expect(lv.stop).toBeCloseTo(70);
   });
 
-  test('config padrão: 20 USDT, máx. 3 ordens, 4h, corpo >= 5%, volume 24h >= 1M, só 1ª explosão, compra no fechamento', () => {
+  test('config padrão: 20 USDT, máx. 3 ordens, 4h, corpo >= 5%, volume 24h e volume N× desligados, só 1ª explosão, compra no fechamento', () => {
     expect(CONFIG).toMatchObject({
       interval: '4h', usdt: 20, maxActive: 3,
       scan: {
-        minBodyPct: 5, minVolume24h: 1_000_000, firstOfMove: true,
-        minVolumeRatio: 3, minClosePos: 0.4, requireBreakout: false,
+        minBodyPct: 5, minVolume24h: 0, minVolumeRatio: 0, firstOfMove: true,
+        minClosePos: 0.4, requireBreakout: false,
       },
       exit: { targetPct: 15, minStopPct: 30 },
       regime: { topGainers: 40, btcEma20_1dRising: true },
@@ -51,5 +51,13 @@ describe('exitLevels — alvo/stop sobre o preço comprado, stop na metade do ca
     expect(c.scan).toMatchObject({ minVolumeRatio: 2, minClosePos: 0.6, requireBreakout: true });
     expect(normalizePriceActionConfig({ minVolumeRatio: 999, minClosePos: -1 }))
       .toMatchObject({ minVolumeRatio: 50, minClosePos: 0, requireBreakout: false });
+    // 0 = desligado (v1.202.0) — antes o piso era 1×.
+    expect(normalizePriceActionConfig({ minVolumeRatio: 0, minVolume24h: 0 })).toMatchObject({ minVolumeRatio: 0, minVolume24h: 0 });
+  });
+
+  test('volume N× e vol 24h em 0 não barram a explosão (caso ALLOUSDT 02/12)', () => {
+    const { normalizeOptions } = require('../market/bullishBreakoutScanner');
+    const o = normalizeOptions({ minVolumeRatio: 0, minVolume24h: 0 });
+    expect(o).toMatchObject({ minVolumeRatio: 0, minVolume24h: 0 });
   });
 });

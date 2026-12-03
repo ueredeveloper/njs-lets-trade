@@ -72,6 +72,14 @@ describe('normalizeOptions / buildFilterName', () => {
     expect(o).toMatchObject({ interval: '1h', minBodyPct: 3, minVolumeRatio: 3, requireBreakout: false, closedOnly: true });
   });
 
+  test('bullishPatterns: CSV, "none" e ausente (= todos)', () => {
+    expect(normalizeOptions({ bullishPatterns: 'hammer, bullish engulfing,xyz' }).bullishPatterns)
+      .toEqual(['hammer', 'bullish engulfing']);
+    expect(normalizeOptions({ bullishPatterns: 'none' }).bullishPatterns).toEqual([]);
+    expect(normalizeOptions({}).bullishPatterns).toBeNull();
+    expect(buildFilterName(normalizeOptions({ candlePatterns: 'true', bullishPatterns: 'hammer' }))).toMatch(/\|pa\|p1/);
+  });
+
   test('rejeita intervalo e parâmetros inválidos', () => {
     expect(() => normalizeOptions({ interval: '7h' })).toThrow(/intervalo inválido/);
     expect(() => normalizeOptions({ minClosePos: '1.5' })).toThrow(/entre 0 e 1/);

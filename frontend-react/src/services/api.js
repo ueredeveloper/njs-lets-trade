@@ -1111,11 +1111,20 @@ export async function fetchGateCoinsFilter({ minVolumeUsdt = 0, maxVolumeUsdt = 
 }
 
 /** Explosão de Alta — candle único de explosão no mercado USDT (ver bullishBreakoutScanner.js). */
-export async function fetchBullishBreakoutFilter({ interval = '4h', minBodyPct, minVolumeRatio, closedOnly = false, firstOfMove = true, candlePatterns = true, requireBreakout = false, minVolume24h } = {}) {
+export async function fetchBullishBreakoutFilter({ interval = '4h', minBodyPct, minVolumeRatio, closedOnly = false, firstOfMove = true, candlePatterns = true, requireBreakout = false, minVolume24h, minClosePos, bullishPatterns = null, regime = null } = {}) {
   const params = new URLSearchParams({ interval, closedOnly: String(closedOnly), firstOfMove: String(firstOfMove), candlePatterns: String(candlePatterns), requireBreakout: String(requireBreakout) });
-  if (minVolume24h) params.set('minVolume24h', String(minVolume24h));
+  if (minClosePos != null && minClosePos !== '') params.set('minClosePos', String(minClosePos));
+  // null = todos os padrões de alta; [] = nenhum (só o corpo).
+  if (Array.isArray(bullishPatterns)) params.set('bullishPatterns', bullishPatterns.length ? bullishPatterns.join(',') : 'none');
+  // Filtros de mercado do bot (marketRegime.js) — só os ligados vão na query.
+  if (regime) {
+    for (const k of ['btcEma50_4h', 'coinEma20_1d', 'coinMacd4h', 'btcEma20_1dRising']) if (regime[k]) params.set(k, 'true');
+    if (Number(regime.topGainers) > 0) params.set('topGainers', String(regime.topGainers));
+    if (regime.minVolume24h != null) params.set('regimeMinVolume24h', String(regime.minVolume24h));
+  }
+  if (minVolume24h != null && minVolume24h !== '') params.set('minVolume24h', String(minVolume24h)); // 0 = off
   if (minBodyPct) params.set('minBodyPct', String(minBodyPct));
-  if (minVolumeRatio) params.set('minVolumeRatio', String(minVolumeRatio));
+  if (minVolumeRatio != null && minVolumeRatio !== '') params.set('minVolumeRatio', String(minVolumeRatio)); // 0 = off
   const res = await fetch(`/services/bullish-breakout?${params}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

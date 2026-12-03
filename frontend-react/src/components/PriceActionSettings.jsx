@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getPriceActionConfig, savePriceActionConfig, getPriceActionMarketState } from '../services/api';
 import CandlePatternIcon from './CandlePatternIcon';
+import { BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
 
 // Configurações → Price action: config do bot "Explosão de Alta automática"
 // (backend/bot/breakout-auto/priceActionConfig.js), gravada em price_action_bot_config pelo botão
@@ -8,28 +9,9 @@ import CandlePatternIcon from './CandlePatternIcon';
 // Largura: a sidebar tem w-80 — todo campo ocupa a coluna inteira (w-full min-w-0) e a unidade vai
 // no rótulo, pra nenhum campo ficar espremido nem estourar a lateral.
 
-// Padrões de ALTA no fechamento (backend/bot/shared/candleCloseCondition.js#bullishClosePattern):
-// liberam a entrada mesmo com corpo abaixo do mínimo. Padrão de BAIXA sempre barra (não é opção).
-const BULLISH_PATTERN_FIELDS = [
-  { key: 'hammer', label: 'Martelo', hint: 'pavio inferior longo: venderam, mas os compradores devolveram a queda' },
-  { key: 'morning star', label: 'Estrela da manhã', hint: 'vermelho forte, indecisão e um verde acima do meio do 1º' },
-  { key: 'three white soldiers', label: 'Três soldados', hint: 'três verdes em escada, cada um fechando mais alto' },
-  { key: 'bullish engulfing', label: 'Engolfo de alta', hint: 'o corpo verde cobre o vermelho anterior inteiro' },
-  { key: 'piercing line', label: 'Linha de perfuração', hint: 'o verde recupera mais da metade do vermelho anterior' },
-  { key: 'tweezer bottom', label: 'Fundo pinça', hint: 'duas mínimas iguais: o suporte segurou duas vezes' },
-  { key: 'bullish marubozu', label: 'Marubozu de alta', hint: 'corpo verde quase sem pavio: comprou do início ao fim' },
-];
-
-const REGIME_FIELDS = [
-  { key: 'btcEma50_4h', label: 'BTC 4h acima da EMA50', hint: 'o mercado em alta no 4h' },
-  { key: 'coinEma20_1d', label: 'Moeda acima da EMA20 1d', hint: 'fechamento diário da moeda acima da média de 20 dias' },
-  { key: 'coinMacd4h', label: 'MACD 4h da moeda > 0', hint: 'histograma MACD(12,26,9) 4h positivo' },
-  { key: 'btcEma20_1dRising', label: 'Período de baixa: EMA20 1d do BTC subindo', hint: 'só entra com a EMA20 diária do BTC acima da de 5 dias antes' },
-];
-
 // Volume 24h mínimo (USDT) — entrada e ranking de alta. Padrão 1M. Sempre em milhões: 0,5M · 1M · 2M …
 const VOLUME_OPTIONS = [0, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000];
-const VOLUME_RATIO_OPTIONS = [1.5, 2, 3, 5, 10];
+const VOLUME_RATIO_OPTIONS = [0, 1.5, 2, 3, 5, 10];
 const volLabel = (v) => (v === 0 ? 'sem mínimo' : `${String(+(v / 1e6).toFixed(3)).replace('.', ',')}M`);
 const TOP_OPTIONS = [10, 20, 40];
 
@@ -198,9 +180,9 @@ export default function PriceActionSettings({ open, inp }) {
             </select>
           </Field>
           <Field label="Volume do candle (× média 20)">
-            <select className={field} value={cfg.minVolumeRatio ?? 3} onChange={(e) => patch({ minVolumeRatio: Number(e.target.value) })}>
-              {(VOLUME_RATIO_OPTIONS.includes(cfg.minVolumeRatio ?? 3) ? VOLUME_RATIO_OPTIONS : [...VOLUME_RATIO_OPTIONS, cfg.minVolumeRatio].sort((a, b) => a - b))
-                .map((v) => <option key={v} value={v}>≥ {v}×</option>)}
+            <select className={field} value={cfg.minVolumeRatio ?? 0} onChange={(e) => patch({ minVolumeRatio: Number(e.target.value) })}>
+              {(VOLUME_RATIO_OPTIONS.includes(cfg.minVolumeRatio ?? 0) ? VOLUME_RATIO_OPTIONS : [...VOLUME_RATIO_OPTIONS, cfg.minVolumeRatio].sort((a, b) => a - b))
+                .map((v) => <option key={v} value={v}>{v ? `≥ ${v}×` : 'desligado'}</option>)}
             </select>
           </Field>
           <Field label="Fechamento no alto (% do range)">

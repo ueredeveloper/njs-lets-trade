@@ -48,19 +48,21 @@ export function bearishClosePattern(c, prev = []) {
 }
 
 /** @returns {string|null} padrão de ALTA do candle fechado (nome em inglês, igual ao bot) */
-export function bullishClosePattern(c, prev = []) {
+export function bullishClosePattern(c, prev = [], allowed = null) {
   const p = prev[prev.length - 1];
   const p2 = prev[prev.length - 2];
-  if (lowerWickShape(c) && !priorUptrend(prev)) return 'hammer';
-  if (p2 && p && isRed(p2) && isGreen(c) && rangeOf(p2) > 0 && bodyOf(p2) >= 0.5 * rangeOf(p2)
+  // allowed = lista de padrões aceitos (null = todos) — igual a candleCloseCondition.js#bullishClosePattern.
+  const ok = (name) => !allowed || allowed.includes(name);
+  if (ok('hammer') && lowerWickShape(c) && !priorUptrend(prev)) return 'hammer';
+  if (ok('morning star') && p2 && p && isRed(p2) && isGreen(c) && rangeOf(p2) > 0 && bodyOf(p2) >= 0.5 * rangeOf(p2)
     && bodyOf(p) <= 0.3 * bodyOf(p2) && c.close > (p2.open + p2.close) / 2) return 'morning star';
-  if (p2 && p && [p2, p, c].every((k) => isGreen(k) && rangeOf(k) > 0 && (k.close - k.low) / rangeOf(k) >= 0.7)
+  if (ok('three white soldiers') && p2 && p && [p2, p, c].every((k) => isGreen(k) && rangeOf(k) > 0 && (k.close - k.low) / rangeOf(k) >= 0.7)
     && p.close > p2.close && c.close > p.close
     && p.open >= p2.open && p.open <= p2.close && c.open >= p.open && c.open <= p.close) return 'three white soldiers';
-  if (p && isRed(p) && isGreen(c) && c.open <= p.close && c.close >= p.open) return 'bullish engulfing';
-  if (p && isRed(p) && isGreen(c) && c.open <= p.close && c.close > (p.open + p.close) / 2 && c.close < p.open) return 'piercing line';
-  if (p && isRed(p) && isGreen(c) && Math.abs(c.low - p.low) <= TWEEZER_TOL * Math.max(c.low, p.low)) return 'tweezer bottom';
-  if (isGreen(c) && rangeOf(c) > 0 && bodyOf(c) >= 0.9 * rangeOf(c)) return 'bullish marubozu';
+  if (ok('bullish engulfing') && p && isRed(p) && isGreen(c) && c.open <= p.close && c.close >= p.open) return 'bullish engulfing';
+  if (ok('piercing line') && p && isRed(p) && isGreen(c) && c.open <= p.close && c.close > (p.open + p.close) / 2 && c.close < p.open) return 'piercing line';
+  if (ok('tweezer bottom') && p && isRed(p) && isGreen(c) && Math.abs(c.low - p.low) <= TWEEZER_TOL * Math.max(c.low, p.low)) return 'tweezer bottom';
+  if (ok('bullish marubozu') && isGreen(c) && rangeOf(c) > 0 && bodyOf(c) >= 0.9 * rangeOf(c)) return 'bullish marubozu';
   return null;
 }
 

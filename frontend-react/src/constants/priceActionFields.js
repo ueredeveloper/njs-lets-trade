@@ -1,0 +1,22 @@
+// Campos do bot Price action compartilhados entre Configurações → Price action (PriceActionSettings.jsx)
+// e Analisar indicadores → Explosão de Alta (IndicatorPanel.jsx).
+
+// Padrões de ALTA no fechamento (backend/bot/shared/candleCloseCondition.js#bullishClosePattern):
+// liberam a entrada mesmo com corpo abaixo do mínimo. Padrão de BAIXA sempre barra (não é opção).
+export const BULLISH_PATTERN_FIELDS = [
+  { key: 'hammer', label: 'Martelo', hint: 'pavio inferior longo: venderam, mas os compradores devolveram a queda' },
+  { key: 'morning star', label: 'Estrela da manhã', hint: 'vermelho forte, indecisão e um verde acima do meio do 1º' },
+  { key: 'three white soldiers', label: 'Três soldados', hint: 'três verdes em escada, cada um fechando mais alto' },
+  { key: 'bullish engulfing', label: 'Engolfo de alta', hint: 'o corpo verde cobre o vermelho anterior inteiro' },
+  { key: 'piercing line', label: 'Linha de perfuração', hint: 'o verde recupera mais da metade do vermelho anterior' },
+  { key: 'tweezer bottom', label: 'Fundo pinça', hint: 'duas mínimas iguais: o suporte segurou duas vezes' },
+  { key: 'bullish marubozu', label: 'Marubozu de alta', hint: 'corpo verde quase sem pavio: comprou do início ao fim' },
+];
+
+export const REGIME_FIELDS = [
+  { key: 'btcEma50_4h', label: 'BTC 4h acima da EMA50', hint: 'o mercado em alta no 4h' },
+  { key: 'coinEma20_1d', label: 'Moeda acima da EMA20 1d', hint: 'fechamento diário da moeda acima da média de 20 dias' },
+  { key: 'coinMacd4h', label: 'MACD 4h da moeda > 0', hint: 'histograma MACD(12,26,9) 4h positivo' },
+  { key: 'btcEma20_1dRising', label: 'Período de baixa: EMA20 1d do BTC subindo', hint: 'só entra com a EMA20 diária do BTC acima da de 5 dias antes' },
+];
+

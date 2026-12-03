@@ -234,6 +234,7 @@ describe('padrões de alta escolhidos no painel (bullishPatterns)', () => {
 test('config: todo campo editável sobrevive ida e volta (painel → banco → painel)', () => {
   const edited = {
     enabled: false, usdt: 20, maxActive: 5, minBodyPct: 4, minVolume24h: 500_000, firstOfMove: false,
+    minVolumeRatio: 2, minClosePos: 0.6, requireBreakout: true,
     bullishPatterns: ['hammer', 'morning star', 'three white soldiers', 'bullish engulfing', 'piercing line', 'bullish marubozu'],
     targetPct: 18, stopPct: 25,
     regime: { btcEma50_4h: false, coinEma20_1d: true, coinMacd4h: false, btcEma20_1dRising: true, topGainers: 20, minVolume24h: 2_000_000 },

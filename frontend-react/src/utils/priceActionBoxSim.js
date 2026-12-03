@@ -52,6 +52,18 @@ export const PRICE_ACTION_DEFAULTS = {
   dropReinforce: false, // na mesma queda, compra mais (sai tudo no preço da 1ª entrada)
   reinforceStopPct: 15, // stop da 2ª compra (reforço): −X% do preço dela (a 1ª mantém o stop dela)
   reinforceMult: 1, // tamanho da compra do reforço × valor da entrada: 1 = preço médio, 2 = martingale
+  // v1.201.0 — critérios da Explosão de Alta do bot (bullishBreakoutScanner.js#evaluateBullishBreakout)
+  // na regra 'bot': volume do candle >= minVolumeRatio × média dos `lookback` anteriores, fechamento
+  // >= minClosePos do range, rompimento da máxima dos anteriores (opcional) e só a 1ª explosão do
+  // movimento. 0 / false desligam. bullishPatterns = padrões de alta aceitos (null = todos).
+  minVolumeRatio: 0,
+  minClosePos: 0,
+  requireBreakout: false,
+  firstOfMove: false,
+  lookback: 20,
+  bullishPatterns: null,
+  // 'pct' = stop −stopPct% | 'candleMid' = o MAIS LONGE entre −stopPct% e a metade do candle do sinal (bot).
+  stopMode: 'pct',
 };
 
 function num(v) {
@@ -72,6 +84,7 @@ export function simulatePriceActionBox(candlesticks, box, params, intervalMs, no
   const cs = (candlesticks ?? [])
     .map((c) => ({
       openTime: num(c.openTime), open: num(c.open), high: num(c.high), low: num(c.low), close: num(c.close),
+      volume: num(c.volume),
     }))
     .filter((c) => [c.openTime, c.open, c.high, c.low, c.close].every(Number.isFinite));
   if (!box || !cs.length) return { status: 'noData' };
@@ -135,11 +148,36 @@ function simulateFrom(cs, startIdx, box, p, isClosed, carried = [], regimeOk = (
     const prev = cs.slice(Math.max(0, i - 4), i);
     return {
       bodyPct: ((c.close - c.open) / c.open) * 100,
-      bullish: bullishClosePattern(c, prev),
+      bullish: bullishClosePattern(c, prev, Array.isArray(p.bullishPatterns) ? p.bullishPatterns : null),
       bearish: bearishClosePattern(c, prev),
     };
   };
   const rejected = [...carried];
+  // Critérios da explosão além do corpo (volume × média, fechamento no alto, rompimento).
+  const lb = Math.max(2, Math.trunc(Number(p.lookback) || 20));
+  const explosionOk = (i) => {
+    const needVol = Number(p.minVolumeRatio) > 0;
+    if (!needVol && !(Number(p.minClosePos) > 0) && !p.requireBreakout) return true;
+    if (i < lb) return false;
+    const c = cs[i];
+    const prev = cs.slice(i - lb, i);
+    if (needVol && Number.isFinite(c.volume)) {
+      const avg = prev.reduce((acc, k) => acc + (Number.isFinite(k.volume) ? k.volume : 0), 0) / prev.length;
+      if (!(avg > 0 && c.volume / avg >= Number(p.minVolumeRatio))) return false;
+    }
+    if ((c.close - c.low) / (c.high - c.low) < Number(p.minClosePos)) return false;
+    if (p.requireBreakout && !(c.close > Math.max(...prev.map((k) => k.high)))) return false;
+    return true;
+  };
+  // firstOfMove: algum dos `lookback` anteriores já foi explosão (só corpo, como o scan do bot).
+  const bodyExplosion = (j) => {
+    const k = cs[j];
+    return k.close > k.open && k.high > k.low && ((k.close - k.open) / k.open) * 100 >= Number(p.minBodyPct) && explosionOk(j);
+  };
+  const priorExplosion = (i) => {
+    for (let j = Math.max(lb, i - lb); j < i; j++) if (bodyExplosion(j)) return true;
+    return false;
+  };
   // Análise do candle i se ele é sinal pela regra (null se não é); registra os recusados.
   const reject = (c, why) => {
     if (!rejected.some((r) => r.openTime === c.openTime)) rejected.push({ openTime: c.openTime, pattern: why });
@@ -152,9 +190,16 @@ function simulateFrom(cs, startIdx, box, p, isClosed, carried = [], regimeOk = (
       if (c.close > c.open) reject(c, a.bearish);
       return null;
     }
-    if (a.bodyPct >= Number(p.minBodyPct)) return { ...a, authorizedBy: 'body' };
-    if (a.bullish) return { ...a, authorizedBy: 'pattern' };
-    return null;
+    // Igual ao bot: candle verde; corpo >= mínimo OU padrão de alta com a máxima tendo passado do
+    // mínimo (o scan do bot só vê o candle se ele chegou a X% ainda aberto).
+    if (!(c.close > c.open) || !(c.high > c.low)) return null;
+    const risePct = ((c.high - c.open) / c.open) * 100;
+    let authorizedBy = null;
+    if (a.bodyPct >= Number(p.minBodyPct)) authorizedBy = 'body';
+    else if (a.bullish && risePct >= Number(p.minBodyPct)) authorizedBy = 'pattern';
+    if (!authorizedBy || !explosionOk(i)) return null;
+    if (p.firstOfMove && priorExplosion(i)) return null;
+    return { ...a, authorizedBy };
   };
   // Sinal do candle que o regime (BTC/MACD/EMA diária) não libera → recusado com o motivo.
   const signalAt = (i) => {
@@ -183,7 +228,9 @@ function simulateFrom(cs, startIdx, box, p, isClosed, carried = [], regimeOk = (
   const level = Math.min(100, Math.max(0, Number(p.entryLevelPct)));
   const entryPlanned = closeEntry ? signal.close : ref.low + (ref.high - ref.low) * (level / 100);
   const targetFor = (e) => e * (1 + p.targetPct / 100);
-  const stopFor = (e) => e * (1 - p.stopPct / 100);
+  // Bot (stopMode 'candleMid'): o mais longe entre −stopPct% e a metade do candle do sinal.
+  const signalMid = (signal.high + signal.low) / 2;
+  const stopFor = (e) => (p.stopMode === 'candleMid' ? Math.min(e * (1 - p.stopPct / 100), signalMid) : e * (1 - p.stopPct / 100));
   const base = { signal, ref, refIdx, signalIdx, entryPlanned, level, closeEntry, params: p, analysis, rejected };
 
   let fillIdx = closeEntry ? signalIdx : -1;

@@ -426,7 +426,15 @@ explosão do movimento** — `firstOfMove`: nenhum dos 20 candles anteriores pod
 do candle ≥ N× a média (`minVolumeRatio`, 3), fechamento no alto (`minClosePos`, 0,4) e **rompimento** (`requireBreakout`,
 padrão **desligado** desde v1.199.0 — caso REUSDT 30/11 01:00 BRT, fechou 0,14% abaixo da máx. 20) são editáveis em
 Configurações → Price action e valem na varredura, no fechamento e no firstOfMove; a seta do favorito B (`/signals`) relê a
-config salva; Analisar indicadores tem o seletor "Sem rompimento / Rompeu a máx. 20", padrão sem). No fechamento ainda reconfere a explosão
+config salva. **v1.202.0:** volume 24h (`minVolume24h`) e volume N× (`minVolumeRatio`) **desligados** (0 = off, padrão e config salva — caso ALLOUSDT 02/12 13:00 BRT, corpo 5,9% barrado por vol 24h ~0,3M e 2,81×); opção "desligado"/"off" no painel, no Analisar indicadores e na caixa do gráfico. O piso de volume do ranking de alta (`regime.minVolume24h`) é outro e segue 1M. **v1.201.0 — tudo igual ao bot no painel:** Analisar indicadores → Explosão de Alta
+(`BullishBreakoutControls` em IndicatorPanel.jsx) abre com a config SALVA do bot (`getPriceActionConfig`, botão "↺ padrão do
+bot") e tem corpo, volume N×, fechamento no alto, rompimento, candle, vol 24h, 1ª explosão, corpo/padrão, **padrões de alta**
+(`bullishPatterns` → scanner `normalizeOptions`, CSV/`none`) e **filtros de mercado** (4 flags + top N; a rota
+`/bullish-breakout` roda `checkMarketRegime` só nas moedas que explodiram, `meta.regimeRefused`). A caixa Price action do
+gráfico idem (`botToPaParams` em CandlestickChart.jsx, ↺ = bot): `priceActionBoxSim.js` ganhou `minVolumeRatio`/`minClosePos`/
+`requireBreakout`/`firstOfMove`/`bullishPatterns`/`stopMode 'candleMid'`, e `priceActionRegime.js` aceita `regime` como objeto
+de flags (`regimeFlags`; os modos string antigos continuam). Ranking de alta 24h NÃO é simulado na caixa (sem histórico);
+listas de padrões/filtros em `constants/priceActionFields.js`). No fechamento ainda reconfere a explosão
 no candle fechado (`close_condition.confirmBreakout`; **v1.187.0:** se o corpo ficou abaixo de 5% mas o candle
 fechou num padrão de ALTA — `bullishClosePattern` em `candleCloseCondition.js`: hammer, bullish engulfing,
 piercing line, morning star, tweezer bottom, bullish marubozu, three white soldiers — reconfere sem o corpo

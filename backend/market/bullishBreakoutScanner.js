@@ -49,7 +49,7 @@ const fetchKlines = require('../binance/fetchKlines');
 const getTickers = require('../binance/cachedTicker24hr');
 const { getActiveUsdtPairs } = require('../binance/getActiveUsdtPairs');
 const { getSymbolCategories } = require('../utils/assetCategories');
-const { bearishClosePattern, bullishClosePattern } = require('../bot/shared/candleCloseCondition');
+const { bearishClosePattern, bullishClosePattern, BULLISH_PATTERNS } = require('../bot/shared/candleCloseCondition');
 
 // Stablecoins (sem momentum) e bStocks (ações/ETFs tokenizados — Binance recusa "not permitted
 // for this account" nesta conta) ficam fora da varredura.
@@ -66,6 +66,8 @@ const DEFAULTS = {
   closedOnly: false,
   firstOfMove: false,
   candlePatterns: false,
+  // Padrões de alta aceitos com candlePatterns (null = todos; [] = só o corpo) — igual ao bot.
+  bullishPatterns: null,
   minVolume24h: 1_000_000,
 };
 
@@ -86,6 +88,14 @@ function round(v, digits = 2) {
   return Math.round(v * f) / f;
 }
 
+/** Padrões de alta aceitos: array ou CSV ("hammer,bullish engulfing"); 'none' = nenhum; vazio/'all' = todos. */
+function parsePatterns(v) {
+  if (v === undefined || v === null || v === '' || v === 'all') return null;
+  if (v === 'none') return [];
+  const list = (Array.isArray(v) ? v : String(v).split(',')).map((x) => String(x).trim());
+  return BULLISH_PATTERNS.filter((p) => list.includes(p));
+}
+
 /** Normaliza e valida as opções (query string ou CLI chegam como string). */
 function normalizeOptions(raw = {}) {
   const num = (v, def) => (v === undefined || v === null || v === '' ? def : Number(v));
@@ -101,6 +111,7 @@ function normalizeOptions(raw = {}) {
     closedOnly: bool(raw.closedOnly, DEFAULTS.closedOnly),
     firstOfMove: bool(raw.firstOfMove, DEFAULTS.firstOfMove),
     candlePatterns: bool(raw.candlePatterns, DEFAULTS.candlePatterns),
+    bullishPatterns: parsePatterns(raw.bullishPatterns),
     minVolume24h: num(raw.minVolume24h, DEFAULTS.minVolume24h),
   };
   if (!VALID_INTERVALS.includes(opts.interval)) throw new Error(`intervalo inválido: ${opts.interval}`);
@@ -150,7 +161,7 @@ function evaluateBullishBreakout(candles, options, nowMs = Date.now()) {
   if (opts.candlePatterns && closed) {
     const last4 = prev.slice(-4);
     if (bearishClosePattern(cur, last4)) return null;
-    bullishPattern = bullishClosePattern(cur, last4);
+    bullishPattern = bullishClosePattern(cur, last4, opts.bullishPatterns);
   }
   let authorizedBy = bodyPct >= opts.minBodyPct ? 'body' : null;
   if (!authorizedBy && bullishPattern && risePct >= opts.minBodyPct) authorizedBy = 'pattern';
@@ -249,6 +260,7 @@ function buildFilterName(opts) {
   if (opts.closedOnly) parts.push('fechado');
   if (opts.firstOfMove) parts.push('1a');
   if (opts.candlePatterns) parts.push('pa');
+  if (opts.candlePatterns && opts.bullishPatterns && opts.bullishPatterns.length < BULLISH_PATTERNS.length) parts.push(`p${opts.bullishPatterns.length}`);
   // Volume 24h fora do padrão (1M) entra no nome, senão buscas com 0,5M e 1M viram o mesmo filtro.
   if (opts.minVolume24h !== DEFAULTS.minVolume24h) parts.push(`vol${opts.minVolume24h / 1e6}M`);
   return parts.join('|');
