@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useCurrency } from '../contexts/CurrencyContext';
-import { fetchCandlesAndIndicators, fetchIndicatorSearch, fetchMaFilter, fetchMaTimeAboveFilter, fetchMaCrossoverFilter, fetchMaCompareFilter, fetchMaDistanceFilter, fetchIndicatorGrowthFilter, fetchMarketCapFilter, fetchBollingerBandPositionFilter, fetchBollingerBandWidthFilter, fetchBollingerMedianTrendFilter, fetchVwapPositionFilter, fetchVwapBandWidthFilter, fetchVwapBandExpansionFilter, fetchRsiMomentumWatchlist, fetchRsiMomentumNearMisses, getRsiMomentumConfig, getRsiMomentumCuratedBot, getRsiMomentumCuratedList, fetchGateCoinsFilter, fetchBullishBreakoutFilter, getPriceActionConfig, fetchUserPrefs, saveUserPrefs, clearRecentIndicators } from '../services/api';
+import { fetchCandlesAndIndicators, fetchIndicatorSearch, fetchMaFilter, fetchMaTimeAboveFilter, fetchMaCrossoverFilter, fetchMaCompareFilter, fetchMaDistanceFilter, fetchIndicatorGrowthFilter, fetchMarketCapFilter, fetchBollingerBandPositionFilter, fetchBollingerBandWidthFilter, fetchBollingerMedianTrendFilter, fetchVwapPositionFilter, fetchVwapBandWidthFilter, fetchVwapBandExpansionFilter, fetchRsiMomentumWatchlist, fetchRsiMomentumNearMisses, getRsiMomentumConfig, getRsiMomentumCuratedBot, getRsiMomentumCuratedList, fetchGateCoinsFilter, fetchBullishBreakoutFilter, fetchUserPrefs, saveUserPrefs, clearRecentIndicators } from '../services/api';
 import { RSI_MOMENTUM_ALL_INTERVALS, RSI_MOMENTUM_SR_INTERVAL_OPTIONS, RSI_MOMENTUM_SR_CANDLE_COUNT_OPTIONS } from '../constants/rsiMomentumConfigSchema';
 import { useI18n } from '../i18n';
 import {
@@ -18,7 +18,8 @@ import {
 import Tooltip from './Tooltip';
 import { MA_CROSS_PERIOD_MIN, MA_CROSS_PERIOD_MAX } from '../constants/maCrossConfigSchema';
 import { buildMaCrossFilterName, buildMaCompareFilterName, buildMaDistanceFilterName, buildIndicatorGrowthFilterName, buildBollingerBandWidthFilterName, buildBollingerMedianTrendFilterName, buildVwapBandWidthFilterName, buildVwapBandExpansionFilterName, nearMissReasonAcronym } from '../utils/filterNames';
-import { BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
+import BullishBreakoutControls from './BullishBreakoutControls';
+import { BREAKOUT_VOL24H_DEFAULT, vol24hLabel, loadBreakoutBot, cachedBreakoutBot, applyBreakoutBot } from '../utils/bullishBreakout';
 
 const INTERVAL_MS = {
   '1m': 60_000, '3m': 180_000, '5m': 300_000, '15m': 900_000, '30m': 1_800_000,
@@ -89,65 +90,6 @@ const GATE_VOLUME_OPTIONS = [
   { value: '10000000', label: '$10M' },
   { value: '25000000', label: '$25M' },
 ];
-
-// Explosão de Alta (bullishBreakoutScanner.js): corpo verde mínimo e volume × média dos 20 anteriores
-const BULLISH_BREAKOUT_BODY_OPTIONS = ['2', '3', '4', '5', '7', '10', '15'];
-const BULLISH_BREAKOUT_VOLUME_OPTIONS = ['0', '1.5', '2', '3', '5', '10'];
-// Volume 24h mínimo (USDT) — padrão 1M, igual ao bot price action (bullishBreakoutAuto.js CONFIG.scan).
-const BULLISH_BREAKOUT_VOL24H_OPTIONS = [
-  { value: '0', label: 'sem mínimo' },
-  { value: '500000', label: '0,5M' },
-  { value: '1000000', label: '1M' },
-  { value: '1500000', label: '1,5M' },
-];
-const BULLISH_BREAKOUT_VOL24H_DEFAULT = '0'; // v1.202.0 — desligado (igual ao bot)
-// Fechamento no alto do range (0–1) e ranking de alta 24h (0 = desligado).
-const BULLISH_BREAKOUT_CLOSEPOS_OPTIONS = ['0', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8'];
-const BULLISH_BREAKOUT_TOP_OPTIONS = ['0', '10', '20', '40', '60', '100'];
-// Garante que o valor atual (vindo do bot) apareça no <select> mesmo fora da lista padrão.
-const withValue = (list, v) => (v == null || list.includes(String(v)) ? list : [...list, String(v)].sort((a, b) => Number(a) - Number(b)));
-
-/**
- * Padrão da Explosão de Alta = como o bot price action está rodando AGORA (config salva em
- * Configurações → Price action, GET /services/sb/price-action-config). Carregado 1× por sessão.
- */
-function botBreakoutDefaults(pa) {
-  return {
-    minBodyPct: String(pa.minBodyPct ?? 5),
-    minVolumeRatio: String(pa.minVolumeRatio ?? 0),
-    minClosePos: String(pa.minClosePos ?? 0.4),
-    requireBreakout: pa.requireBreakout === true,
-    firstOfMove: pa.firstOfMove !== false,
-    // O bot avalia o candle em formação na varredura e confere padrões no fechamento.
-    closedOnly: false,
-    candlePatterns: true,
-    bullishPatterns: Array.isArray(pa.bullishPatterns) ? [...pa.bullishPatterns] : BULLISH_PATTERN_FIELDS.map((f) => f.key),
-    minVolume24h: String(pa.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT),
-    regime: {
-      btcEma50_4h: !!pa.regime?.btcEma50_4h,
-      coinEma20_1d: !!pa.regime?.coinEma20_1d,
-      coinMacd4h: !!pa.regime?.coinMacd4h,
-      btcEma20_1dRising: !!pa.regime?.btcEma20_1dRising,
-      topGainers: Number(pa.regime?.topGainers ?? 0),
-      minVolume24h: Number(pa.regime?.minVolume24h ?? 1_000_000),
-    },
-  };
-}
-let botBreakoutDefaultsPromise = null;
-let botBreakoutDefaultsCache = null;
-function loadBotBreakoutDefaults(force = false) {
-  if (!botBreakoutDefaultsPromise || force) {
-    botBreakoutDefaultsPromise = getPriceActionConfig().then((pa) => {
-      botBreakoutDefaultsCache = botBreakoutDefaults(pa);
-      return botBreakoutDefaultsCache;
-    }).catch(() => {
-      botBreakoutDefaultsPromise = null;
-      return null;
-    });
-  }
-  return botBreakoutDefaultsPromise;
-}
-const vol24hLabel = (v) => BULLISH_BREAKOUT_VOL24H_OPTIONS.find((o) => o.value === String(v))?.label ?? `${Number(v) / 1e6}M`;
 
 const GATE_PRESENCE_OPTIONS = [
   { value: 'only_gate', labelKey: 'gatecoins.presence.only_gate' },
@@ -319,7 +261,7 @@ function buildSummary(value, t) {
     const mkt = [rg.btcEma50_4h && 'BTC>EMA50 4h', rg.coinEma20_1d && 'moeda>EMA20 1d', rg.coinMacd4h && 'MACD 4h>0',
       rg.btcEma20_1dRising && 'EMA20 1d BTC subindo', Number(rg.topGainers) > 0 && `top ${rg.topGainers}`].filter(Boolean);
     const npat = Array.isArray(value.bullishPatterns) && value.candlePatterns !== false ? ` (${value.bullishPatterns.length} padrões)` : '';
-    return `${t('ind.bullish_breakout')} — corpo ≥ ${value.minBodyPct ?? '5'}%${rule}${npat} ${Number(value.minVolumeRatio ?? 0) > 0 ? ` · volume ≥ ${value.minVolumeRatio}×` : ''}${cp}${Number(value.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT) > 0 ? ` · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT)}` : ''}${brk}${mkt.length ? ` · ${mkt.join(' · ')}` : ''} · ${candle} · ${first} · ${ivLabel}`;
+    return `${t('ind.bullish_breakout')} — corpo ≥ ${value.minBodyPct ?? '5'}%${rule}${npat} ${Number(value.minVolumeRatio ?? 0) > 0 ? ` · volume ≥ ${value.minVolumeRatio}×` : ''}${cp}${Number(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT) > 0 ? ` · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT)}` : ''}${brk}${mkt.length ? ` · ${mkt.join(' · ')}` : ''} · ${candle} · ${first} · ${ivLabel}`;
   }
   if (type === 'movingAverage') {
     const len = value.length ?? '200';
@@ -457,107 +399,6 @@ function indDescKey(type) {
   if (type === 'gateCoins') return 'gate_coins';
   if (type === 'bullishBreakout') return 'bullish_breakout';
   return 'marketcap';
-}
-
-/**
- * Controles da Explosão de Alta — os mesmos critérios do bot price action (Configurações → Price
- * action). Padrão = config salva do bot; "↺ bot" recarrega dela.
- */
-function BullishBreakoutControls({ value, onChange, sel, t }) {
-  const [loadingBot, setLoadingBot] = useState(false);
-  const patterns = Array.isArray(value.bullishPatterns) ? value.bullishPatterns : BULLISH_PATTERN_FIELDS.map((f) => f.key);
-  const regime = value.regime ?? {};
-  const setRegime = (p) => onChange({ ...value, regime: { ...regime, ...p } });
-  const chip = (on) => `text-[10px] rounded px-1.5 py-0.5 border ${on ? 'border-p4 bg-p4/20 text-white' : 'border-p3/40 text-p5/50'}`;
-  const reloadBot = async () => {
-    setLoadingBot(true);
-    try {
-      const d = await loadBotBreakoutDefaults(true);
-      if (d) onChange({ ...value, ...d, regime: { ...d.regime } });
-    } finally { setLoadingBot(false); }
-  };
-  return (
-    <>
-      <select className={sel} value={value.minBodyPct ?? '5'}
-        onChange={(e) => onChange({ ...value, minBodyPct: e.target.value })}
-        title={t('ind.bb_out_body_tip')}>
-        {withValue(BULLISH_BREAKOUT_BODY_OPTIONS, value.minBodyPct).map((n) => <option key={n} value={n}>Corpo ≥ {n}%</option>)}
-      </select>
-      <select className={sel} value={value.minVolumeRatio ?? '0'}
-        onChange={(e) => onChange({ ...value, minVolumeRatio: e.target.value })}
-        title={t('ind.bb_out_volume_tip')}>
-        {withValue(BULLISH_BREAKOUT_VOLUME_OPTIONS, value.minVolumeRatio).map((n) => <option key={n} value={n}>{Number(n) > 0 ? `Volume ≥ ${n}×` : 'Volume: off'}</option>)}
-      </select>
-      <select className={sel} value={value.minClosePos ?? '0.4'}
-        onChange={(e) => onChange({ ...value, minClosePos: e.target.value })}
-        title="Fechamento no alto: o preço atual/fechamento tem que estar acima de X% do range (mínima→máxima) do candle">
-        {withValue(BULLISH_BREAKOUT_CLOSEPOS_OPTIONS, value.minClosePos).map((n) => <option key={n} value={n}>Fecha ≥ {Math.round(Number(n) * 100)}% do range</option>)}
-      </select>
-      <select className={sel} value={value.requireBreakout === true ? 'yes' : 'no'}
-        onChange={(e) => onChange({ ...value, requireBreakout: e.target.value === 'yes' })}
-        title="Rompimento: o candle tem que FECHAR acima da máxima dos 20 candles anteriores">
-        <option value="no">Sem rompimento</option>
-        <option value="yes">Rompeu a máx. 20</option>
-      </select>
-      <select className={sel} value={value.closedOnly ? 'closed' : 'current'}
-        onChange={(e) => onChange({ ...value, closedOnly: e.target.value === 'closed' })}
-        title={t('ind.bb_out_candle_tip')}>
-        <option value="current">{t('ind.bb_out_candle_current')}</option>
-        <option value="closed">{t('ind.bb_out_candle_closed')}</option>
-      </select>
-      <select className={sel} value={value.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT}
-        onChange={(e) => onChange({ ...value, minVolume24h: e.target.value })}
-        title="Volume 24h mínimo da moeda (USDT)">
-        {(BULLISH_BREAKOUT_VOL24H_OPTIONS.some((o) => o.value === String(value.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT))
-          ? BULLISH_BREAKOUT_VOL24H_OPTIONS
-          : [...BULLISH_BREAKOUT_VOL24H_OPTIONS, { value: String(value.minVolume24h), label: vol24hLabel(value.minVolume24h) }])
-          .map((o) => <option key={o.value} value={o.value}>{o.value === '0' ? 'Vol 24h: off' : `Vol 24h ≥ ${o.label}`}</option>)}
-      </select>
-      <select className={sel} value={value.firstOfMove === false ? 'any' : 'first'}
-        onChange={(e) => onChange({ ...value, firstOfMove: e.target.value === 'first' })}
-        title="1ª explosão: fica de fora a moeda que já explodiu em algum dos 20 candles anteriores (2ª/3ª alta seguida)">
-        <option value="first">1ª explosão</option>
-        <option value="any">Qualquer explosão</option>
-      </select>
-      <select className={sel} value={value.candlePatterns === false ? 'body' : 'bot'}
-        onChange={(e) => onChange({ ...value, candlePatterns: e.target.value === 'bot' })}
-        title="Regra do bot no fechamento do candle: corpo ≥ X% OU um dos padrões de alta marcados (com a máxima tendo passado de X%), e nunca padrão de baixa. Só muda o candle FECHADO — use com 'Último fechado' pra ver o que o bot compraria.">
-        <option value="bot">Corpo ou padrão de alta</option>
-        <option value="body">Só corpo</option>
-      </select>
-      <select className={sel} value={String(regime.topGainers ?? 0)}
-        onChange={(e) => setRegime({ topGainers: Number(e.target.value) })}
-        title="Moeda entre as N maiores altas 24h da Binance (mesmo ranking do bot)">
-        {withValue(BULLISH_BREAKOUT_TOP_OPTIONS, regime.topGainers ?? 0).map((n) => <option key={n} value={n}>{n === '0' ? 'Sem ranking de alta' : `Top ${n} altas 24h`}</option>)}
-      </select>
-      <div className="w-full flex flex-wrap items-center gap-1 mt-1">
-        <span className="text-[10px] text-p5/50">Filtros de mercado:</span>
-        {REGIME_FIELDS.map((f) => (
-          <button key={f.key} type="button" className={chip(!!regime[f.key])} title={f.hint}
-            onClick={() => setRegime({ [f.key]: !regime[f.key] })}>{f.label}</button>
-        ))}
-      </div>
-      {value.candlePatterns !== false && (
-        <div className="w-full flex flex-wrap items-center gap-1 mt-1">
-          <span className="text-[10px] text-p5/50">Padrões de alta:</span>
-          {BULLISH_PATTERN_FIELDS.map((f) => {
-            const on = patterns.includes(f.key);
-            return (
-              <button key={f.key} type="button" className={chip(on)} title={f.hint}
-                onClick={() => onChange({
-                  ...value,
-                  bullishPatterns: BULLISH_PATTERN_FIELDS.map((x) => x.key).filter((k) => (k === f.key ? !on : patterns.includes(k))),
-                })}>{f.label}</button>
-            );
-          })}
-        </div>
-      )}
-      <button type="button" className="text-[10px] text-p5/60 hover:text-white underline mt-1" disabled={loadingBot}
-        onClick={reloadBot} title="Recarrega os critérios salvos em Configurações → Price action (como o bot está rodando)">
-        {loadingBot ? 'carregando…' : '↺ padrão do bot'}
-      </button>
-    </>
-  );
 }
 
 function IndicatorRow({ value, onChange }) {
@@ -724,7 +565,8 @@ function IndicatorRow({ value, onChange }) {
                 next.minVolumeRatio = next.minVolumeRatio ?? '0';
                 next.closedOnly = next.closedOnly ?? false;
                 // Padrão = como o bot está rodando (config salva).
-                if (botBreakoutDefaultsCache) Object.assign(next, botBreakoutDefaultsCache, { regime: { ...botBreakoutDefaultsCache.regime } });
+                const bot = cachedBreakoutBot();
+                if (bot) Object.assign(next, applyBreakoutBot(next, bot.defaults));
               }
               if (newType === 'nearMiss') {
                 next.intervals = [];
@@ -822,10 +664,6 @@ function IndicatorRow({ value, onChange }) {
               {MOMENTUM_RSI_SIGNAL_OPTIONS.map((n) => <option key={n} value={String(n)}>RSI sinal: {n}</option>)}
             </select>
           </>
-        )}
-
-        {type === 'bullishBreakout' && (
-          <BullishBreakoutControls value={value} onChange={onChange} sel={sel} t={t} />
         )}
 
         {type === 'gateCoins' && (
@@ -1753,8 +1591,12 @@ function IndicatorRow({ value, onChange }) {
         </div>
       )}
 
-      {/* Sumário da configuração atual */}
-      {summary && (
+      {type === 'bullishBreakout' && (
+        <BullishBreakoutControls value={value} onChange={onChange} t={t} />
+      )}
+
+      {/* Sumário da configuração atual (na Explosão os próprios filtros já mostram tudo) */}
+      {summary && type !== 'bullishBreakout' && (
         <p className="text-[10px] text-p4/70 font-mono leading-none pl-0.5">
           ▶ {summary}
         </p>
@@ -1774,11 +1616,11 @@ export default function IndicatorPanel({ open, onToggle }) {
 
   // Explosão de Alta abre com os critérios de como o bot price action está rodando (config salva).
   useEffect(() => {
-    loadBotBreakoutDefaults().then((d) => {
-      if (!d) return;
+    loadBreakoutBot().then((bot) => {
+      if (!bot) return;
       setIndicators((prev) => prev.map((ind) => (
         ind.type === 'bullishBreakout' && !ind.botDefaultsApplied
-          ? { ...ind, ...d, regime: { ...d.regime }, botDefaultsApplied: true }
+          ? { ...applyBreakoutBot(ind, bot.defaults), botDefaultsApplied: true }
           : ind
       )));
     });
@@ -1962,7 +1804,7 @@ export default function IndicatorPanel({ open, onToggle }) {
             candlePatterns: ind.candlePatterns !== false,
             // Padrão (v1.199.0) = bot: não exige fechar acima da máxima dos 20 anteriores.
             requireBreakout: ind.requireBreakout === true,
-            minVolume24h: ind.minVolume24h ?? BULLISH_BREAKOUT_VOL24H_DEFAULT,
+            minVolume24h: ind.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT,
             minClosePos: ind.minClosePos ?? '0.4',
             bullishPatterns: Array.isArray(ind.bullishPatterns) ? ind.bullishPatterns : null,
             // Filtros de mercado do bot (ranking de alta usa o mesmo volume 24h do bot).
@@ -2327,7 +2169,7 @@ export default function IndicatorPanel({ open, onToggle }) {
           <button
             onClick={handleSearch}
             disabled={searching}
-            className={`${btnIcon} ${!searching ? 'bg-p4 hover:bg-p3 text-white' : ''}`}
+            className={`${btnIcon} inline-flex items-center gap-1.5 px-3 ${!searching ? 'bg-p4 hover:bg-p3 text-white' : ''}`}
           >
             {searching ? (
               <div className="w-4 h-4 border border-white border-t-transparent rounded-full animate-spin" />
@@ -2338,6 +2180,7 @@ export default function IndicatorPanel({ open, onToggle }) {
                   d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
               </svg>
             )}
+            <span className="text-xs">{searching ? t('ip.searching') : t('ip.search_btn')}</span>
           </button>
         </Tooltip>
       </div>

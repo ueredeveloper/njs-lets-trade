@@ -8,7 +8,8 @@
  *
  *   btcEma50_4h        BTCUSDT 4h fechou ACIMA da EMA50
  *   coinEma20_1d       a moeda fechou acima da EMA20 no diário
- *   coinMacd4h         histograma MACD(12,26,9) 4h da moeda > 0
+ *   coinMacd4h         histograma MACD(12,26,9) 4h da moeda > 0 (na varredura, com o candle aberto,
+ *                      `liveCandle` inclui o preço atual dele — ver checkMarketRegime)
  *   btcEma20_1dRising  período de baixa: EMA20 1d do BTC SUBINDO (último 1d fechado > o de 5 dias antes)
  *   topGainers         a moeda está entre as N de maior alta 24h (pares USDT ativos, sem stablecoin /
  *                      ação tokenizada, volume 24h >= minVolume24h) — ranking do MOMENTO da checagem
@@ -71,7 +72,7 @@ const closedUntil = (cs, iv, t) => cs.filter((c) => c.openTime + iv <= t);
  * Avaliação PURA dos filtros de candle (sem o ranking). `series` = { btc4h, btc1d, coin4h, coin1d }.
  * @returns {{ ok: boolean, reason?: string, details: object }}
  */
-function evaluateRegime(series, closeMs, cfg = DEFAULT_REGIME) {
+function evaluateRegime(series, closeMs, cfg = DEFAULT_REGIME, { liveCandle = false } = {}) {
   const details = {};
   const fail = (reason) => ({ ok: false, reason, details });
 
@@ -100,7 +101,8 @@ function evaluateRegime(series, closeMs, cfg = DEFAULT_REGIME) {
     if (!(d[j].close > e[j])) return fail('moeda abaixo da EMA20 1d');
   }
   if (cfg.coinMacd4h) {
-    const c = closedUntil(norm(series.coin4h), H4, closeMs);
+    const all = norm(series.coin4h);
+    const c = liveCandle ? all.filter((x) => x.openTime <= closeMs) : closedUntil(all, H4, closeMs);
     const h = macdHist(c.map((x) => x.close));
     const i = c.length - 1;
     if (i < 0 || h[i] == null) return fail('sem dado 4h da moeda');
@@ -146,9 +148,12 @@ async function btcSeries() {
 /**
  * Checagem completa (busca os candles + ranking). `closeMs` = fechamento do candle do sinal (na
  * varredura, com o candle ainda aberto, passe Date.now() — vale o estado atual).
+ * `liveCandle` (varredura): o MACD 4h da moeda conta o candle EM FORMAÇÃO com o preço atual. Só com
+ * fechados ele ignorava a própria explosão e descartava a moeda que virava positiva nela (caso
+ * MUBARAKUSDT 06/12 05:00 BRT). No fechamento (watcher) não se usa: vale só candle fechado.
  * @returns {Promise<{ ok: boolean, reason?: string, details: object }>}
  */
-async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME) {
+async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME, { liveCandle = false } = {}) {
   const c = { ...DEFAULT_REGIME, ...cfg };
   try {
     const [btc, coin4h, coin1d] = await Promise.all([
@@ -156,7 +161,7 @@ async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME) {
       c.coinMacd4h ? fetchKlines(symbol, '4h', 120) : null,
       c.coinEma20_1d ? fetchKlines(symbol, '1d', 40) : null,
     ]);
-    const r = evaluateRegime({ ...btc, coin4h, coin1d }, closeMs, c);
+    const r = evaluateRegime({ ...btc, coin4h, coin1d }, closeMs, c, { liveCandle });
     if (!r.ok) return r;
     if (c.topGainers > 0) {
       const rank = await topGainerRank(symbol, c.minVolume24h);

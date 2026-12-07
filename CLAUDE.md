@@ -451,7 +451,9 @@ stop −30%**, e `close_condition.regime` (`breakout-auto/marketRegime.js`, espe
 `frontend-react/src/utils/priceActionRegime.js` 'btcD1Macd' + bearGuard 'btcE20'): BTC 4h > EMA50, moeda > EMA20
 1d, MACD 4h > 0, EMA20 1d do BTC subindo e moeda entre as **40 maiores altas 24h** — conferidos na varredura
 (pula a moeda, loga 1×/candle) e de novo no FECHAMENTO pelo watcher (só candles 4h/1d fechados; barrou →
-CLOSED "filtro de mercado barrou: …", `closeCheck.regime`); falha de dado = não compra. Ordens antigas sem
+CLOSED "filtro de mercado barrou: …", `closeCheck.regime`); falha de dado = não compra. **v1.203.0:** na varredura (e no painel, candle aberto) o MACD 4h da moeda inclui o candle EM FORMAÇÃO
+(`checkMarketRegime(..., { liveCandle: true })` — caso MUBARAKUSDT 06/12 05:00, o MACD só virou na própria explosão);
+o fechamento segue só com fechados. Ordens antigas sem
 `regime` seguem como antes. **Padrões de alta escolhíveis** (`bullishPatterns`, todos marcados por padrão;
 lista vazia = só corpo mínimo): vão em `close_condition.bullishPatterns` e o watcher passa pra
 `bullishClosePattern(candle, prev, allowed)` — desmarcado é pulado na ordem de prioridade; ordem antiga sem a

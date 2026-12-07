@@ -179,8 +179,9 @@ async function runCycle(log) {
       log(`🚀 [Explosão auto] ${symbol} explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×) mas já há ${activeAuto}/${CONFIG.maxActive} ordens automáticas — pulada`);
       continue;
     }
-    // Filtros de mercado (v1.191.0) no estado ATUAL — reconferidos no fechamento pelo watcher.
-    const rg = await checkMarketRegime(symbol, Date.now(), CONFIG.regime);
+    // Filtros de mercado (v1.191.0) no estado ATUAL (MACD 4h já com o preço do candle aberto —
+    // v1.203.0) — reconferidos no fechamento pelo watcher, que é quem compra.
+    const rg = await checkMarketRegime(symbol, Date.now(), CONFIG.regime, { liveCandle: true });
     if (!rg.ok) {
       const key = `${symbol}|${b.openTime}`;
       if (!regimeRefused.has(key)) {

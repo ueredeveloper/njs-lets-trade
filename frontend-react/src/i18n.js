@@ -499,6 +499,7 @@ const T = {
     // Botões painel de indicadores
     'ip.add_row':            'Adicionar outra condição de indicador para a mesma busca',
     'ip.remove_row':         'Remover o último indicador da lista',
+    'ip.search_btn':         'Buscar',
     'ip.search':             'Executar a busca — pode demorar alguns segundos dependendo da quantidade de moedas e intervalos',
     'ip.searching':          'Buscando...',
     'ip.presets_label':      'Prontos:',
@@ -1849,6 +1850,7 @@ const T = {
     // Indicator panel buttons
     'ip.add_row':            'Add another indicator condition to the search',
     'ip.remove_row':         'Remove the last indicator from the list',
+    'ip.search_btn':         'Search',
     'ip.search':             'Run the search — may take a few seconds depending on the number of coins and intervals',
     'ip.searching':          'Searching...',
     'ip.presets_label':      'Presets:',

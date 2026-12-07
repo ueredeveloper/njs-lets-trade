@@ -243,3 +243,22 @@ test('config: todo campo editável sobrevive ida e volta (painel → banco → p
   expect(normalizePriceActionConfig(JSON.parse(JSON.stringify(normalizePriceActionConfig(edited))))).toEqual(edited);
   expect(DEFAULTS.usdt).toBe(20);
 });
+
+describe('MACD 4h com o candle em formação (varredura — caso MUBARAKUSDT 06/12)', () => {
+  const only = { btcEma50_4h: false, coinEma20_1d: false, coinMacd4h: true, btcEma20_1dRising: false, topGainers: 0 };
+  // Queda acelerando (histograma < 0) e um candle que abre em T0.
+  const closed = Array.from({ length: 119 }, (_, i) => ({ openTime: T0 - (119 - i) * H4, close: 1000 - 0.02 * i * i }));
+  const withLast = (mult) => [...closed, { openTime: T0, close: closed[118].close * mult }];
+  const NOW = T0 + H4 / 2;
+
+  test('explosão: só fechados barra, liveCandle libera, fechamento libera', async () => {
+    fetchKlines.mockImplementation(async () => withLast(1.3));
+    expect((await checkMarketRegime('XUSDT', NOW, only)).reason).toMatch(/MACD/);
+    expect((await checkMarketRegime('XUSDT', NOW, only, { liveCandle: true })).ok).toBe(true);
+    expect((await checkMarketRegime('XUSDT', T0 + H4, only)).ok).toBe(true);
+  });
+
+  test('devolveu a alta até fechar → barrada no fechamento', () => {
+    expect(evaluateRegime({ coin4h: withLast(0.95) }, T0 + H4, only).ok).toBe(false);
+  });
+});

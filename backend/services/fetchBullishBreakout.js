@@ -41,7 +41,7 @@ router.get('/bullish-breakout', async (req, res) => {
     for (const symbol of result.list) {
       const b = breakouts[symbol];
       const at = b?.closed ? b.openTime + ivMs : now;
-      const rg = await checkMarketRegime(symbol, at, regime);
+      const rg = await checkMarketRegime(symbol, at, regime, { liveCandle: !b?.closed });
       if (rg.ok) {
         kept.push(symbol);
         breakouts[symbol] = { ...b, regime: rg.details };
