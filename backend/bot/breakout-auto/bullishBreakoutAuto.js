@@ -11,8 +11,8 @@
  *      manual_oco_orders com entry_kind 'candle_close' pro fechamento DAQUELE candle;
  *   3. o manualOcoWatcher executa no fechamento (ver processCandleClose): não compra se o candle
  *      fechou num padrão de baixa OU se a explosão não se confirmou no candle fechado
- *      (close_condition.confirmBreakout — v1.187.0: corpo abaixo de minBodyPct passa se o candle
- *      fechou num padrão de ALTA, bullishClosePattern); senão compra a mercado NO FECHAMENTO (v1.186.0 — a
+ *      (close_condition.confirmBreakout — v1.204.0: só compra se fechou num padrão de ALTA,
+ *      bullishClosePattern; o corpo mínimo só vale na varredura); senão compra a mercado NO FECHAMENTO (v1.186.0 — a
  *      entrada 5% abaixo do fechamento saiu; ordens antigas com close_condition.entryDiscount
  *      ainda seguem a regra delas) e monta a OCO com close_condition.exit — alvo +15% e stop −15%
  *      (ou a METADE do candle fechado, (máx+mín)/2, se ela estiver mais longe). Só a 1ª explosão
@@ -52,7 +52,7 @@ function buildConfig(pa = PA_DEFAULTS) {
     // anteriores vêm do painel (eram fixos; rompimento desligado desde v1.199.0 — REUSDT 30/11 01:00
     // BRT fechou 0,14% abaixo). Valem na varredura, no fechamento (confirmBreakout herda) e no firstOfMove.
     scan: {
-      minBodyPct: pa.minBodyPct, minVolume24h: pa.minVolume24h, firstOfMove: pa.firstOfMove,
+      minBodyPct: pa.minBodyPct, maxBodyPct: pa.maxBodyPct, minVolume24h: pa.minVolume24h, firstOfMove: pa.firstOfMove, firstOfMoveCandles: pa.firstOfMoveCandles,
       minVolumeRatio: pa.minVolumeRatio, minClosePos: pa.minClosePos, requireBreakout: pa.requireBreakout,
     },
     // Alvo +targetPct / stop −stopPct do preço comprado (v1.191.0: +15% / −30%; era −15% até
@@ -134,11 +134,13 @@ function journalRules(c, extra = {}) {
     usdt: c.usdt,
     maxActive: c.maxActive,
     minBodyPct: c.scan.minBodyPct,
+    maxBodyPct: c.scan.maxBodyPct,
     minVolume24h: c.scan.minVolume24h,
     minVolumeRatio: c.scan.minVolumeRatio,
     minClosePos: c.scan.minClosePos,
     requireBreakout: c.scan.requireBreakout !== false,
     firstOfMove: !!c.scan.firstOfMove,
+    firstOfMoveCandles: c.scan.firstOfMoveCandles,
     entry: c.entry ? `limite −${c.entry.discountPct}% (até ${c.entry.waitHours}h)` : 'a mercado no fechamento do candle',
     targetPct: c.exit.targetPct,
     stopPct: c.exit.minStopPct,
@@ -225,8 +227,8 @@ async function runCycle(log) {
       }
     }
     const txt = `${symbol} ${CONFIG.interval} explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×, rompeu +${b.breakoutPct}%) — `
-      + `ordem #${row.id} de ${CONFIG.usdt} USDT: no fechamento ${fmtBrt(closeAt)}, se a explosão se confirmar e não `
-      + `fechar em padrão de baixa, ${CONFIG.entry
+      + `ordem #${row.id} de ${CONFIG.usdt} USDT: no fechamento ${fmtBrt(closeAt)}, se fechar em padrão de alta`
+      + `${CONFIG.scan.maxBodyPct > 0 ? ` com corpo até ${CONFIG.scan.maxBodyPct}%` : ''}, ${CONFIG.entry
         ? `arma a entrada ${CONFIG.entry.discountPct}% abaixo do fechamento (espera até ${CONFIG.entry.waitHours}h)`
         : 'compra a mercado'} · alvo +${CONFIG.exit.targetPct}% / stop −${CONFIG.exit.minStopPct}%${onDropLabel(CONFIG.exit.onDrop)}`
       + `${rg.details.gainerRank ? ` · #${rg.details.gainerRank} em alta 24h` : ''} · filtros: ${regimeLabel(CONFIG.regime)}${favTxt}`;

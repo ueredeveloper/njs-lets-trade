@@ -149,6 +149,19 @@ describe('findRecentBreakout — firstOfMove (só a 1ª explosão do movimento)'
     expect(findRecentBreakout(cs, { ...DEFAULTS, firstOfMove: true }, 41 * H4 + 1000)).not.toBeNull();
   });
 
+  test('firstOfMoveCandles: explosão 12 candles antes bloqueia com 15, não com 10', () => {
+    const flat = Array.from({ length: 11 }, (_, i) => ({
+      openTime: (21 + i) * H4, open: 106, high: 107, low: 105, close: 106, volume: 1000,
+    }));
+    const late = { openTime: 32 * H4, open: 106, high: 140, low: 105.5, close: 135, volume: 90_000 };
+    const cs = [...series(SLP_LIKE), ...flat, late];
+    const run = (n) => findRecentBreakout(cs, { ...DEFAULTS, firstOfMove: true, firstOfMoveCandles: n }, 32 * H4 + 1000);
+    expect(run(10)).not.toBeNull();
+    expect(run(15)).toBeNull();
+    const sig = (n) => findBreakoutSignals(cs, { ...DEFAULTS, firstOfMove: true, firstOfMoveCandles: n }, 32 * H4 + 1000).length;
+    expect([sig(10), sig(15)]).toEqual([2, 1]);
+  });
+
   test('findBreakoutSignals lista as explosões da série (firstOfMove tira a 2ª seguida)', () => {
     const all = findBreakoutSignals(twoInARow, DEFAULTS, now);
     expect(all.map((s) => s.openTime)).toEqual([20 * H4, 21 * H4]);
@@ -175,6 +188,13 @@ describe('candlePatterns — regra do bot no fechamento (v1.189.0)', () => {
     expect(evaluateBullishBreakout(series(HAMMER), DEFAULTS, NOW_CLOSED)).toBeNull();
   });
 
+  test('corpo >= mínimo sem padrão de alta no fechamento não passa (v1.204.0)', () => {
+    const cs = series({ open: 100, high: 112, low: 98, close: 108, volume: 5000 });
+    expect(evaluateBullishBreakout(cs, DEFAULTS, NOW_CLOSED)).toMatchObject({ authorizedBy: 'body' });
+    expect(evaluateBullishBreakout(cs, P, NOW_CLOSED)).toBeNull();
+    expect(evaluateBullishBreakout(cs, P, NOW_OPEN)).toMatchObject({ authorizedBy: 'body' });
+  });
+
   test('candle em formação segue só o corpo', () => {
     expect(evaluateBullishBreakout(series(HAMMER), P, NOW_OPEN)).toBeNull();
   });
@@ -189,6 +209,13 @@ describe('candlePatterns — regra do bot no fechamento (v1.189.0)', () => {
     [101.2, 101.5, 101.8].forEach((c, k) => { cs[17 + k].close = c; }); // alta antes → enforcado
     expect(evaluateBullishBreakout(cs, DEFAULTS, NOW_CLOSED)).toMatchObject({ authorizedBy: 'body' });
     expect(evaluateBullishBreakout(cs, P, NOW_CLOSED)).toBeNull();
+  });
+
+  test('corpo acima de maxBodyPct no fechamento não passa', () => {
+    const cs = series({ open: 100, high: 119.2, low: 99.9, close: 119, volume: 5000 });
+    expect(evaluateBullishBreakout(cs, P, NOW_CLOSED)).toMatchObject({ authorizedBy: 'pattern' });
+    expect(evaluateBullishBreakout(cs, { ...P, maxBodyPct: 15 }, NOW_CLOSED)).toBeNull();
+    expect(evaluateBullishBreakout(cs, { ...P, maxBodyPct: 15 }, NOW_OPEN)).toMatchObject({ authorizedBy: 'body' });
   });
 
   test('nome do filtro ganha |pa', () => {

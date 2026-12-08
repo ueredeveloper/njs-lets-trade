@@ -31,10 +31,12 @@ function botToPaParams(pa) {
     signalRule: 'bot',
     entryMode: 'close',
     minBodyPct: Number(pa.minBodyPct ?? 5),
+    maxBodyPct: Number(pa.maxBodyPct ?? 15),
     minVolumeRatio: Number(pa.minVolumeRatio ?? 0),
     minClosePos: Number(pa.minClosePos ?? 0.4),
     requireBreakout: pa.requireBreakout === true,
     firstOfMove: pa.firstOfMove !== false,
+    firstOfMoveCandles: Number(pa.firstOfMoveCandles ?? FIRST_OF_MOVE_DEFAULT),
     bullishPatterns: Array.isArray(pa.bullishPatterns) ? [...pa.bullishPatterns] : null,
     targetPct: Number(pa.targetPct ?? 15),
     stopPct: Math.max(MANUAL_OCO_MIN_STOP_PCT, Number(pa.stopPct ?? 30)),
@@ -55,7 +57,7 @@ function botToPaParams(pa) {
 }
 import { patternPt, BULLISH_PATTERN_WHY } from '../utils/candlePatterns';
 import { regimeNeeds, regimeFlags, regimeActive } from '../utils/priceActionRegime';
-import { BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
+import { ALERT_LABEL, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, priceActionRuleSteps, BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
 import { buildOcoSuggester } from '../utils/ocoSuggest';
 import convertOpenTime from '../utils/convertOpenTime';
 import Tooltip from './Tooltip';
@@ -7043,7 +7045,7 @@ export default function CandlestickChart() {
                 title="Qual candle vira sinal"
                 className="flex-1"
                 options={[
-                  { value: 'bot', label: 'padrão', title: 'Regra do bot no fechamento: corpo ≥ X% ou padrão de alta (martelo, engolfo, estrela da manhã, fundo pinça, marubozu, três soldados, linha de perfuração), nunca padrão de baixa' },
+                  { value: 'bot', label: 'padrão', title: 'Regra do bot no fechamento: candle que subiu o alerta, fechou em padrão de alta e não passou do corpo máximo (martelo, engolfo, estrela da manhã, fundo pinça, marubozu, três soldados, linha de perfuração), nunca padrão de baixa' },
                   { value: 'green', label: 'qualquer', title: 'Qualquer candle de alta fechado (close > open)' },
                 ]}
               />
@@ -7098,18 +7100,34 @@ export default function CandlestickChart() {
           )}
         </div>
         {analysisBoxKind === 'priceAction' && (
-          // 3 linhas no total: [tipo · regra do sinal] / [corpo · alvo · stop] / [entrada · ref. · ↺]
+          // [tipo · regra do sinal] / [etapas + alerta · corpo máximo] / [alvo · stop] / [entrada · ref. · ↺]
           <>
-          <div className="flex items-center justify-between gap-1">
-            {(paParams.signalRule ?? 'bot') === 'bot' && (
+          {(paParams.signalRule ?? 'bot') === 'bot' && (
+            <>
+            <ol className="text-[9px] leading-snug text-slate-400">
+              {priceActionRuleSteps({ minBodyPct: paParams.minBodyPct ?? 5, maxBodyPct: paParams.maxBodyPct ?? 15 }).map((s, i) => (
+                <li key={s.label}><b>{i + 1}. {s.label}:</b> {s.text}</li>
+              ))}
+            </ol>
+            <div className="flex items-center justify-between gap-1">
               <BoxNumField
-                label="corpo ≥"
+                label="alerta ≥"
                 className="flex-1"
-                title="Corpo verde mínimo pra virar sinal sem padrão de alta (o bot usa 5%)"
+                title={`${ALERT_LABEL}: quanto o candle precisa subir pra ser analisado. Quem decide a compra é o padrão de alta no fechamento.`}
                 min="0" step="0.5" value={paParams.minBodyPct ?? 5}
                 onChange={(e) => setPaParams((p) => ({ ...p, minBodyPct: Number(e.target.value) }))}
               />
-            )}
+              <BoxNumField
+                label="corpo ≤"
+                className="flex-1"
+                title={`${MAX_BODY_LABEL}: candle que fechou acima disso não entra (0 = sem limite)`}
+                min="0" step="0.5" value={paParams.maxBodyPct ?? 15}
+                onChange={(e) => setPaParams((p) => ({ ...p, maxBodyPct: Number(e.target.value) }))}
+              />
+            </div>
+            </>
+          )}
+          <div className="flex items-center justify-between gap-1">
             <BoxNumField
               label="alvo +"
               tone="text-green-400"
@@ -7225,16 +7243,22 @@ export default function CandlestickChart() {
                 title="Rompimento: fechar acima da máxima dos 20 candles anteriores"
                 options={[{ value: 'off', label: 'sem romp.' }, { value: 'on', label: 'rompeu' }]}
               />
-              <BoxSegmented
-                value={paParams.firstOfMove ? 'first' : 'any'}
-                onChange={(v) => setPaParams((p) => ({ ...p, firstOfMove: v === 'first' }))}
-                title="1ª explosão: ignora o sinal se algum dos 20 candles anteriores já foi explosão"
-                options={[{ value: 'first', label: '1ª' }, { value: 'any', label: 'todas' }]}
-              />
+              <BoxSelect
+                value={paParams.firstOfMove ? String(paParams.firstOfMoveCandles ?? FIRST_OF_MOVE_DEFAULT) : 'any'}
+                onChange={(e) => {
+                  const n = e.target.value;
+                  setPaParams((p) => (n === 'any' ? { ...p, firstOfMove: false } : { ...p, firstOfMove: true, firstOfMoveCandles: Number(n) }));
+                }}
+                title="Só a 1ª explosão: ignora o sinal se algum dos N candles anteriores já foi explosão"
+                className="flex-1"
+              >
+                <option value="any">toda explosão</option>
+                {FIRST_OF_MOVE_OPTIONS.map((n) => <option key={n} value={String(n)}>{`1ª em ${n} candles`}</option>)}
+              </BoxSelect>
             </div>
           )}
           {(paParams.signalRule ?? 'bot') === 'bot' && (
-            <div className="flex flex-wrap items-center gap-0.5" title="Padrões de alta que liberam o sinal com corpo abaixo do mínimo (padrão de baixa sempre barra)">
+            <div className="flex flex-wrap items-center gap-0.5" title={`${PATTERNS_LABEL} (padrão de baixa sempre barra)`}>
               {BULLISH_PATTERN_FIELDS.map((f) => {
                 const list = Array.isArray(paParams.bullishPatterns) ? paParams.bullishPatterns : BULLISH_PATTERN_FIELDS.map((x) => x.key);
                 const on = list.includes(f.key);
@@ -7439,7 +7463,7 @@ export default function CandlestickChart() {
               <BoxSummaryRow label="Dica" tone="text-amber-200/90">
                 {paSim.params?.signalRule === 'green'
                   ? 'nenhum candle de alta fechado dentro da caixa'
-                  : `nenhum candle fechado com corpo ≥ ${paSim.params?.minBodyPct ?? 5}% ou padrão de alta dentro da caixa`}
+                  : `nenhum candle que subiu ${paSim.params?.minBodyPct ?? 5}% e fechou em padrão de alta${Number(paSim.params?.maxBodyPct) > 0 ? ` com corpo até ${paSim.params.maxBodyPct}%` : ''} dentro da caixa`}
               </BoxSummaryRow>
             )}
             {paSim.status === 'noRef' && <BoxSummaryRow label="Dica" tone="text-amber-200/90">não há candle antes do sinal carregado</BoxSummaryRow>}

@@ -127,7 +127,7 @@ router.get('/bullish-breakout/signals', async (req, res) => {
     };
 
     // Duas passadas: só corpo (o que o scan do bot detecta, inclusive explosão que depois fechou em
-    // padrão de baixa) + regra do fechamento (candlePatterns: corpo OU padrão de alta, sem padrão de
+    // padrão de baixa) + regra do fechamento (candlePatterns: só padrão de alta, sem padrão de
     // baixa). A 2ª diz se o bot compraria e acrescenta os candles liberados só pelo padrão.
     const byRule = new Map(findBreakoutSignals(candles, { ...opts, candlePatterns: true }).map((s) => [s.openTime, s]));
     const byCandle = new Map();

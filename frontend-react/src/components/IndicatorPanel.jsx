@@ -253,15 +253,15 @@ function buildSummary(value, t) {
   }
   if (type === 'bullishBreakout') {
     const candle = value.closedOnly ? t('ind.bb_out_candle_closed') : t('ind.bb_out_candle_current');
-    const first = value.firstOfMove === false ? 'qualquer explosão' : '1ª explosão';
-    const rule = value.candlePatterns === false ? '' : ' ou padrão de alta';
+    const first = value.firstOfMove === false ? 'qualquer explosão' : `1ª explosão em ${value.firstOfMoveCandles ?? 10} candles`;
+    const rule = value.candlePatterns === false ? '' : ` + padrão de alta no fechamento${Number(value.maxBodyPct ?? 15) > 0 ? ` (corpo até ${value.maxBodyPct ?? 15}%)` : ''}`;
     const brk = value.requireBreakout === true ? ' · rompeu máx. 20' : '';
     const cp = ` · fecha ≥ ${Math.round(Number(value.minClosePos ?? 0.4) * 100)}%`;
     const rg = value.regime ?? {};
     const mkt = [rg.btcEma50_4h && 'BTC>EMA50 4h', rg.coinEma20_1d && 'moeda>EMA20 1d', rg.coinMacd4h && 'MACD 4h>0',
       rg.btcEma20_1dRising && 'EMA20 1d BTC subindo', Number(rg.topGainers) > 0 && `top ${rg.topGainers}`].filter(Boolean);
     const npat = Array.isArray(value.bullishPatterns) && value.candlePatterns !== false ? ` (${value.bullishPatterns.length} padrões)` : '';
-    return `${t('ind.bullish_breakout')} — corpo ≥ ${value.minBodyPct ?? '5'}%${rule}${npat} ${Number(value.minVolumeRatio ?? 0) > 0 ? ` · volume ≥ ${value.minVolumeRatio}×` : ''}${cp}${Number(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT) > 0 ? ` · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT)}` : ''}${brk}${mkt.length ? ` · ${mkt.join(' · ')}` : ''} · ${candle} · ${first} · ${ivLabel}`;
+    return `${t('ind.bullish_breakout')} — alerta ≥ ${value.minBodyPct ?? '5'}%${rule}${npat} ${Number(value.minVolumeRatio ?? 0) > 0 ? ` · volume ≥ ${value.minVolumeRatio}×` : ''}${cp}${Number(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT) > 0 ? ` · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT)}` : ''}${brk}${mkt.length ? ` · ${mkt.join(' · ')}` : ''} · ${candle} · ${first} · ${ivLabel}`;
   }
   if (type === 'movingAverage') {
     const len = value.length ?? '200';
@@ -1797,10 +1797,11 @@ export default function IndicatorPanel({ open, onToggle }) {
       for (const ind of bullishBreakoutIndicators) {
         for (const interval of ind.intervals) {
           const filter = await fetchBullishBreakoutFilter({
-            interval, minBodyPct: ind.minBodyPct ?? '5', minVolumeRatio: ind.minVolumeRatio ?? '0', closedOnly: !!ind.closedOnly,
+            interval, minBodyPct: ind.minBodyPct ?? '5', maxBodyPct: ind.maxBodyPct ?? '15', minVolumeRatio: ind.minVolumeRatio ?? '0', closedOnly: !!ind.closedOnly,
             // Padrão = bot price action: só a 1ª explosão do movimento (firstOfMove).
             firstOfMove: ind.firstOfMove !== false,
-            // Padrão = regra do bot no fechamento (v1.187.0): corpo OU padrão de alta, sem padrão de baixa.
+            firstOfMoveCandles: ind.firstOfMoveCandles ?? '10',
+            // Padrão = regra do bot no fechamento (v1.204.0): só padrão de alta, sem padrão de baixa.
             candlePatterns: ind.candlePatterns !== false,
             // Padrão (v1.199.0) = bot: não exige fechar acima da máxima dos 20 anteriores.
             requireBreakout: ind.requireBreakout === true,

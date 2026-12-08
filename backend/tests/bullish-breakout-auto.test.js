@@ -35,7 +35,7 @@ describe('exitLevels — alvo/stop sobre o preço comprado, stop na metade do ca
     expect(CONFIG).toMatchObject({
       interval: '4h', usdt: 20, maxActive: 3,
       scan: {
-        minBodyPct: 5, minVolume24h: 0, minVolumeRatio: 0, firstOfMove: true,
+        minBodyPct: 5, minVolume24h: 0, minVolumeRatio: 0, firstOfMove: true, firstOfMoveCandles: 10,
         minClosePos: 0.4, requireBreakout: false,
       },
       exit: { targetPct: 15, minStopPct: 30 },

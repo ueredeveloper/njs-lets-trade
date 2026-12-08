@@ -124,7 +124,7 @@ describe('watcher no fechamento com close_condition.regime', () => {
     buildAdapter.mockReturnValue(adapter);
     sbReq.mockImplementation(async () => [{}]);
     jest.spyOn(Date, 'now').mockReturnValue(T0 + 60_000);
-    fetchClosedCandle.mockResolvedValue({ open: 94, high: 101, low: 93, close: 100, prev: [] });
+    fetchClosedCandle.mockResolvedValue({ open: 94, high: 100.2, low: 93.8, close: 100, prev: [] });
     const syms = ['XUSDT', 'YUSDT'];
     getActiveUsdtPairs.mockResolvedValue({ list: syms });
     getTickers.mockResolvedValue([{ symbol: 'XUSDT', priceChangePercent: '20', quoteVolume: '9000000' }, { symbol: 'YUSDT', priceChangePercent: '5', quoteVolume: '9000000' }]);
@@ -222,7 +222,7 @@ describe('padrões de alta escolhidos no painel (bullishPatterns)', () => {
     test('marubozu desmarcado → NÃO compra', async () => {
       await processRow(row(['hammer']), () => {});
       expect(adapter.marketBuy).not.toHaveBeenCalled();
-      expect(sbReq.mock.calls.find(([m, , b]) => m === 'PATCH' && b?.status === 'CLOSED')[2].error).toMatch(/não se confirmou/);
+      expect(sbReq.mock.calls.find(([m, , b]) => m === 'PATCH' && b?.status === 'CLOSED')[2].error).toMatch(/sem padrão de alta/);
     });
     test('ordem antiga sem a lista → todos valem', async () => {
       await processRow(row(null), () => {});
@@ -233,7 +233,7 @@ describe('padrões de alta escolhidos no painel (bullishPatterns)', () => {
 
 test('config: todo campo editável sobrevive ida e volta (painel → banco → painel)', () => {
   const edited = {
-    enabled: false, usdt: 20, maxActive: 5, minBodyPct: 4, minVolume24h: 500_000, firstOfMove: false,
+    enabled: false, usdt: 20, maxActive: 5, minBodyPct: 4, maxBodyPct: 12, minVolume24h: 500_000, firstOfMove: false, firstOfMoveCandles: 25,
     minVolumeRatio: 2, minClosePos: 0.6, requireBreakout: true,
     bullishPatterns: ['hammer', 'morning star', 'three white soldiers', 'bullish engulfing', 'piercing line', 'bullish marubozu'],
     targetPct: 18, stopPct: 25,

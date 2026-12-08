@@ -27,18 +27,22 @@ const DEFAULTS = Object.freeze({
   usdt: 20, // v1.192.0 (era 25)
   maxActive: 3,
   minBodyPct: 5,
+  // v1.204.0 — no fechamento, corpo (abertura → fechamento) ACIMA disso não compra; 0 = desligado.
+  maxBodyPct: 15,
   // v1.202.0 — volume 24h e volume N× DESLIGADOS por padrão (0 = off; caso ALLOUSDT 02/12 13:00 BRT:
   // corpo 5,9% barrado por vol 24h ~0,3M e volume 2,81×).
   minVolume24h: 0,
   firstOfMove: true,
+  // v1.204.0 — quantos candles anteriores o firstOfMove olha (era 20).
+  firstOfMoveCandles: 10,
   // v1.200.0 — critérios do candle que eram fixos no scanner (bullishBreakoutScanner.js#DEFAULTS):
   // volume do candle >= N× a média dos 20 anteriores, fechamento na parte de cima do range (0–1) e
   // rompimento (fechar acima da máxima dos 20 anteriores — desligado desde v1.199.0, caso REUSDT 30/11).
   minVolumeRatio: 0,
   minClosePos: 0.4,
   requireBreakout: false,
-  // Padrões de ALTA que liberam a entrada com corpo abaixo do mínimo (v1.187.0) — todos por padrão.
-  // Lista vazia = só a regra do corpo.
+  // Padrões de ALTA que autorizam a compra no fechamento, com qualquer corpo (v1.204.0; minBodyPct só
+  // vale na varredura) — todos por padrão. Lista vazia = o bot não compra nada.
   bullishPatterns: [...BULLISH_PATTERNS],
   targetPct: 15,
   stopPct: 30,
@@ -46,6 +50,7 @@ const DEFAULTS = Object.freeze({
   onDrop: { mode: 'off', dropPct: 15, martingaleUsdt: 20, martingaleStopPct: 15 },
 });
 
+const FIRST_OF_MOVE_CANDLES = [5, 10, 15, 20, 25];
 const ON_DROP_MODES = ['off', 'breakeven', 'martingale'];
 
 const num = (v, def, min, max) => {
@@ -63,8 +68,10 @@ function normalizePriceActionConfig(raw = {}) {
     usdt: num(raw.usdt, d.usdt, 6, 10_000),
     maxActive: Math.trunc(num(raw.maxActive, d.maxActive, 1, 50)),
     minBodyPct: num(raw.minBodyPct, d.minBodyPct, 0.5, 50),
+    maxBodyPct: num(raw.maxBodyPct, d.maxBodyPct, 0, 500), // 0 = desligado
     minVolume24h: num(raw.minVolume24h, d.minVolume24h, 0, 1e10),
     firstOfMove: bool(raw.firstOfMove, d.firstOfMove),
+    firstOfMoveCandles: FIRST_OF_MOVE_CANDLES.includes(Number(raw.firstOfMoveCandles)) ? Number(raw.firstOfMoveCandles) : d.firstOfMoveCandles,
     minVolumeRatio: num(raw.minVolumeRatio, d.minVolumeRatio, 0, 50), // 0 = desligado
     minClosePos: num(raw.minClosePos, d.minClosePos, 0, 1),
     requireBreakout: bool(raw.requireBreakout, d.requireBreakout),

@@ -1,8 +1,26 @@
+/** As duas etapas da entrada — MESMO texto em Configurações, Analisar indicadores e caixa do gráfico. */
+export function priceActionRuleSteps({ minBodyPct, maxBodyPct }) {
+  const p = (v) => `${String(v).replace('.', ',')}%`;
+  return [
+    { label: 'Alerta', text: `candle aberto subindo ${p(minBodyPct)} ou mais. Ainda não compra.` },
+    {
+      label: 'Compra',
+      text: `quando o candle fecha, só em padrão de alta${Number(maxBodyPct) > 0 ? ` e com corpo de até ${p(maxBodyPct)}` : ''}.`,
+    },
+  ];
+}
+// "Só a 1ª explosão": quantos candles anteriores são conferidos (= bot, priceActionConfig.js).
+export const FIRST_OF_MOVE_OPTIONS = [5, 10, 15, 20, 25];
+export const FIRST_OF_MOVE_DEFAULT = 10;
+export const ALERT_LABEL = 'Alta para o alerta';
+export const MAX_BODY_LABEL = 'Corpo máximo na compra';
+export const PATTERNS_LABEL = 'Padrões de alta que autorizam a compra';
+
 // Campos do bot Price action compartilhados entre Configurações → Price action (PriceActionSettings.jsx)
 // e Analisar indicadores → Explosão de Alta (IndicatorPanel.jsx).
 
 // Padrões de ALTA no fechamento (backend/bot/shared/candleCloseCondition.js#bullishClosePattern):
-// liberam a entrada mesmo com corpo abaixo do mínimo. Padrão de BAIXA sempre barra (não é opção).
+// só eles autorizam a compra (v1.204.0). Padrão de BAIXA sempre barra (não é opção).
 export const BULLISH_PATTERN_FIELDS = [
   { key: 'hammer', label: 'Martelo', hint: 'pavio inferior longo: venderam, mas os compradores devolveram a queda' },
   { key: 'morning star', label: 'Estrela da manhã', hint: 'vermelho forte, indecisão e um verde acima do meio do 1º' },

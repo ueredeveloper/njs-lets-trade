@@ -192,7 +192,7 @@ const BULLISH_PATTERN_PT = {
 
 /** Seta amarela ('signal') no candle 4h de cada Explosão de Alta automática da moeda, entrando ou
  *  não — o texto diz o desfecho (comprou, sem saldo, padrão de baixa...) e o padrão de alta do
- *  candle fechado. authorizedBy 'pattern' = corpo abaixo dos 5%, entrada liberada pelo padrão. */
+ *  candle fechado. authorizedBy 'pattern' = entrada liberada pelo padrão de alta. */
 function buildBreakoutSignalMarkers(signals) {
   return (signals ?? []).map((s) => {
     const pat = s.bullishPattern ? (BULLISH_PATTERN_PT[s.bullishPattern] ?? s.bullishPattern) : null;

@@ -2035,7 +2035,7 @@ export default function SettingsSidebar({ open, onClose }) {
           </AccordionItem>
 
           {/* Bot Price action (Explosão de Alta automática) — backend/bot/breakout-auto/priceActionConfig.js */}
-          <AccordionItem id="priceAction" title="Price action (bot)" hint="Explosão de Alta automática: candle 4h com corpo ≥ mínimo ou padrão de alta → compra a mercado no fechamento + OCO. O bot relê esta config a cada varredura (15 min)."
+          <AccordionItem id="priceAction" title="Price action (bot)" hint="Explosão de Alta automática: o candle 4h subindo dá o alerta; ao fechar em padrão de alta, sem passar do corpo máximo → compra a mercado no fechamento + OCO. O bot relê esta config a cada varredura (15 min)."
             openSection={openSection} setOpenSection={setOpenSection}>
             <PriceActionSettings open={open && openSection === 'priceAction'} inp={inp} />
           </AccordionItem>

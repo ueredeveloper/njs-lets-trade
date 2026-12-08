@@ -1,7 +1,7 @@
 // Padrões de candle no FECHAMENTO — espelho ESM de backend/bot/shared/candleCloseCondition.js
 // (bearishClosePattern / bullishClosePattern). Mude os dois juntos: a caixa "Price action" do
 // gráfico usa estes nomes/regras pra mostrar a MESMA decisão que o bot toma no fechamento do candle
-// (Explosão de Alta: corpo >= 5% OU padrão de alta, nunca padrão de baixa).
+// (Explosão de Alta: só padrão de alta, nunca padrão de baixa).
 
 const isGreen = (c) => c.close > c.open;
 const isRed = (c) => c.close < c.open;

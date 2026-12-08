@@ -2,9 +2,9 @@
 // CandlestickChart.jsx). Roda nos candles JÁ carregados no gráfico (mesmo intervalo da tela):
 //
 //   1. Sinal = 1º candle FECHADO com abertura dentro da caixa que passa na regra `signalRule`:
-//      'bot' (padrão, v1.188.0) = a regra do bot no fechamento (Explosão de Alta): corpo verde
-//      >= minBodyPct% OU padrão de alta (martelo, engolfo, estrela da manhã... — candlePatterns.js),
-//      e nunca um padrão de baixa (shooting star, enforcado...); 'green' = qualquer candle de alta
+//      'bot' (padrão) = a regra do bot no fechamento (Explosão de Alta, v1.204.0): candle que chegou
+//      a +minBodyPct% E fechou em padrão de alta (martelo, engolfo, estrela da manhã... — candlePatterns.js),
+//      nunca um padrão de baixa (shooting star, enforcado...); 'green' = qualquer candle de alta
 //      (close > open), o comportamento antigo. O usuário começa a caixa no candle que quer.
 //   2. Entrada (`entryMode`): 'close' (padrão) = compra a mercado no FECHAMENTO do candle do sinal
 //      (= bot da Explosão de Alta, CONFIG.entry = null); o trade começa no candle seguinte.
@@ -46,6 +46,7 @@ export const PRICE_ACTION_DEFAULTS = {
   entryLevelPct: 50,
   signalRule: 'bot',
   minBodyPct: 5,
+  maxBodyPct: 15, // regra 'bot': corpo acima disso não entra (0 = desligado)
   regime: 'off', // filtro de regime (priceActionRegime.js): 'off' | 'btc' | 'btcMacd' | 'btcD1' | 'btcD1Macd'
   bearGuard: 'off', // detector de período de baixa (priceActionRegime.js): 'off' | 'btcE20'
   breakevenDropPct: 0, // caiu X% depois de entrar → alvo vira o preço de entrada (0 = desligado)
@@ -60,6 +61,7 @@ export const PRICE_ACTION_DEFAULTS = {
   minClosePos: 0,
   requireBreakout: false,
   firstOfMove: false,
+  firstOfMoveCandles: 10, // quantos candles anteriores o firstOfMove olha
   lookback: 20,
   bullishPatterns: null,
   // 'pct' = stop −stopPct% | 'candleMid' = o MAIS LONGE entre −stopPct% e a metade do candle do sinal (bot).
@@ -169,13 +171,13 @@ function simulateFrom(cs, startIdx, box, p, isClosed, carried = [], regimeOk = (
     if (p.requireBreakout && !(c.close > Math.max(...prev.map((k) => k.high)))) return false;
     return true;
   };
-  // firstOfMove: algum dos `lookback` anteriores já foi explosão (só corpo, como o scan do bot).
+  // firstOfMove: algum dos `firstOfMoveCandles` anteriores já foi explosão (só corpo, como o scan do bot).
   const bodyExplosion = (j) => {
     const k = cs[j];
     return k.close > k.open && k.high > k.low && ((k.close - k.open) / k.open) * 100 >= Number(p.minBodyPct) && explosionOk(j);
   };
   const priorExplosion = (i) => {
-    for (let j = Math.max(lb, i - lb); j < i; j++) if (bodyExplosion(j)) return true;
+    for (let j = Math.max(lb, i - (Number(p.firstOfMoveCandles) || 10)); j < i; j++) if (bodyExplosion(j)) return true;
     return false;
   };
   // Análise do candle i se ele é sinal pela regra (null se não é); registra os recusados.
@@ -190,16 +192,21 @@ function simulateFrom(cs, startIdx, box, p, isClosed, carried = [], regimeOk = (
       if (c.close > c.open) reject(c, a.bearish);
       return null;
     }
-    // Igual ao bot: candle verde; corpo >= mínimo OU padrão de alta com a máxima tendo passado do
+    // Igual ao bot: candle verde em padrão de alta, com qualquer corpo, e a máxima tendo passado do
     // mínimo (o scan do bot só vê o candle se ele chegou a X% ainda aberto).
     if (!(c.close > c.open) || !(c.high > c.low)) return null;
     const risePct = ((c.high - c.open) / c.open) * 100;
-    let authorizedBy = null;
-    if (a.bodyPct >= Number(p.minBodyPct)) authorizedBy = 'body';
-    else if (a.bullish && risePct >= Number(p.minBodyPct)) authorizedBy = 'pattern';
-    if (!authorizedBy || !explosionOk(i)) return null;
+    if (risePct < Number(p.minBodyPct) || !explosionOk(i)) return null;
     if (p.firstOfMove && priorExplosion(i)) return null;
-    return { ...a, authorizedBy };
+    if (!a.bullish) {
+      if (a.bodyPct >= Number(p.minBodyPct)) reject(c, 'sem padrão de alta');
+      return null;
+    }
+    if (Number(p.maxBodyPct) > 0 && a.bodyPct > Number(p.maxBodyPct)) {
+      reject(c, `subiu demais (corpo acima de ${p.maxBodyPct}%)`);
+      return null;
+    }
+    return { ...a, authorizedBy: 'pattern' };
   };
   // Sinal do candle que o regime (BTC/MACD/EMA diária) não libera → recusado com o motivo.
   const signalAt = (i) => {

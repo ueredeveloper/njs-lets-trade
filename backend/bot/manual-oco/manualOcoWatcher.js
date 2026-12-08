@@ -45,6 +45,7 @@
 const { buildAdapter } = require('../shared/buildAdapter');
 const { sbReq } = require('../shared/supabaseRest');
 const { fetchLivePrice } = require('../shared/livePrice');
+const { DEFAULTS: PA_DEFAULTS } = require('../breakout-auto/priceActionConfig');
 const { fetchClosedCandle, bearishClosePattern, bullishClosePattern, intervalMs } = require('../shared/candleCloseCondition');
 const fetchKlines = require('../../binance/fetchKlines');
 const { evaluateBullishBreakout } = require('../../market/bullishBreakoutScanner');
@@ -227,22 +228,24 @@ async function processCandleClose(row, adapter, log) {
     const history = (await fetchKlines(row.symbol, cc.interval, opts.lookback + 6))
       .filter((k) => Number(k.openTime) <= cc.candleOpenTime);
     const isCandle = Number(history[history.length - 1]?.openTime) === cc.candleOpenTime;
-    let confirmed = isCandle && evaluateBullishBreakout(history, opts);
-    // v1.187.0: fechou num padrão de ALTA (martelo, engolfo, estrela da manhã…) → o corpo mínimo
-    // (minBodyPct, 5%) deixa de valer; volume, fechamento no alto e rompimento continuam exigidos.
-    if (!confirmed && isCandle) {
-      bullish = bullishClosePattern(candle, candle.prev, cc.bullishPatterns ?? null);
-      confirmed = !!bullish && evaluateBullishBreakout(history, { ...opts, minBodyPct: 0 });
-    }
+    // v1.204.0: no fechamento só o PADRÃO DE ALTA autoriza (martelo, engolfo, estrela da manhã…). O
+    // corpo mínimo (minBodyPct, 5%) serve só pra varredura achar a explosão com o candle aberto — não
+    // compra nem barra aqui. Candle verde, volume, fechamento no alto e rompimento continuam exigidos.
+    bullish = bullishClosePattern(candle, candle.prev, cc.bullishPatterns ?? null);
+    const confirmed = isCandle && !!bullish && !!evaluateBullishBreakout(history, { ...opts, minBodyPct: 0 });
     const bodyPct = ((candle.close - candle.open) / candle.open) * 100;
-    const authorizedBy = !confirmed ? null : (bullish ? 'pattern' : 'body');
+    // Corpo acima do máximo (maxBodyPct, 15%; 0 = desligado) → subiu demais, não compra.
+    const maxBody = Number(opts.maxBodyPct ?? PA_DEFAULTS.maxBodyPct);
+    const tooBig = maxBody > 0 && bodyPct > maxBody;
+    const authorizedBy = confirmed && !tooBig ? 'pattern' : null;
     closeCheck = {
       authorizedBy,
-      bullishPattern: bullish ?? bullishClosePattern(candle, candle.prev, cc.bullishPatterns ?? null),
+      bullishPattern: bullish,
       bodyPct: Math.round(bodyPct * 100) / 100,
     };
-    if (!confirmed) {
-      const why = `${closeTxt} (corpo ${bodyPct >= 0 ? '+' : ''}${bodyPct.toFixed(2)}%${bullish ? `, ${bullish}` : ''}) — a explosão não se confirmou no fechamento`;
+    if (!authorizedBy) {
+      const why = `${closeTxt} (corpo ${bodyPct >= 0 ? '+' : ''}${bodyPct.toFixed(2)}%${bullish ? `, ${bullish}` : ''}) — ${
+        tooBig ? `subiu demais (máximo ${maxBody}%)` : bullish ? 'a explosão não se confirmou no fechamento' : 'sem padrão de alta no fechamento'}`;
       if (!await patchIf(row, { status: 'CLOSED', error: why, close_condition: { ...cc, closeCheck } })) return;
       log(`⏹️  [OCO manual] ${tag}: ${why} — não comprou`);
       notify(`⏹️ Explosão de Alta ${row.symbol}: ${why} — NÃO comprou.`, log);
@@ -291,7 +294,7 @@ async function processCandleClose(row, adapter, log) {
     if (!await patchIf(row, { close_condition: { ...cc, closeCheck } })) return;
   }
   const usdt = Number(row.usdt);
-  log(`✅ [OCO manual] ${tag}: ${closeTxt}, sem padrão de baixa${bullish ? ` — fechou em ${bullish} (corpo < mínimo, autorizado pelo padrão de alta)` : ''} — comprando ${usdt} USDT a mercado`);
+  log(`✅ [OCO manual] ${tag}: ${closeTxt}, sem padrão de baixa${bullish ? ` — fechou em ${bullish} (padrão de alta)` : ''} — comprando ${usdt} USDT a mercado`);
   let fill;
   try {
     fill = await adapter.marketBuy(usdt);

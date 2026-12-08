@@ -1,8 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import CandlePatternIcon from './CandlePatternIcon';
-import { BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
+import { ALERT_LABEL, BULLISH_PATTERN_FIELDS, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, REGIME_FIELDS, priceActionRuleSteps } from '../constants/priceActionFields';
 import {
-  BREAKOUT_BODY_OPTIONS, BREAKOUT_VOLUME_OPTIONS, BREAKOUT_VOL24H_OPTIONS, BREAKOUT_VOL24H_DEFAULT,
+  BREAKOUT_BODY_OPTIONS, BREAKOUT_MAXBODY_OPTIONS, BREAKOUT_VOLUME_OPTIONS, BREAKOUT_VOL24H_OPTIONS, BREAKOUT_VOL24H_DEFAULT,
   BREAKOUT_CLOSEPOS_OPTIONS, BREAKOUT_TOP_OPTIONS, ALL_BULLISH_PATTERNS,
   withValue, vol24hLabel, loadBreakoutBot, cachedBreakoutBot, applyBreakoutBot,
 } from '../utils/bullishBreakout';
@@ -99,12 +99,14 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
   // Valores normalizados (campo ausente = padrão da busca) — os mesmos da tela, pra comparar com o bot.
   const view = (src) => ({
     minBodyPct: num(src.minBodyPct ?? 5),
+    maxBodyPct: num(src.maxBodyPct ?? 15),
     minVolumeRatio: num(src.minVolumeRatio ?? 0),
     minClosePos: num(src.minClosePos ?? 0.4),
     minVolume24h: num(src.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT),
     requireBreakout: src.requireBreakout === true,
     closedOnly: !!src.closedOnly,
     firstOfMove: src.firstOfMove !== false,
+    firstOfMoveCandles: num(src.firstOfMoveCandles ?? FIRST_OF_MOVE_DEFAULT),
     candlePatterns: src.candlePatterns !== false,
     btcEma50_4h: !!src.regime?.btcEma50_4h,
     coinEma20_1d: !!src.regime?.coinEma20_1d,
@@ -118,10 +120,10 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
   const patterns = Array.isArray(value.bullishPatterns) ? value.bullishPatterns : ALL_BULLISH_PATTERNS;
   const botPatterns = bot?.defaults.bullishPatterns;
 
-  // Filtro que não age não conta: padrões com "só corpo", volume do ranking com o ranking desligado.
+  // Filtro que não age não conta: padrões e corpo máximo com "só corpo", volume do ranking com o ranking desligado.
   const patternsDiffer = !!botPatterns && v.candlePatterns && ALL_BULLISH_PATTERNS.some((k) => patterns.includes(k) !== botPatterns.includes(k));
   const intervalDiffers = !!bot && (value.intervals ?? []).join() !== bot.defaults.intervals.join();
-  const diffs = !bot ? 0 : Object.keys(v).filter((k) => v[k] !== b[k] && !(k === 'regimeVolume' && v.topGainers === '0')).length
+  const diffs = !bot ? 0 : Object.keys(v).filter((k) => v[k] !== b[k] && !(k === 'regimeVolume' && v.topGainers === '0') && !(k === 'maxBodyPct' && !v.candlePatterns) && !(k === 'firstOfMoveCandles' && !v.firstOfMove)).length
     + (patternsDiffer ? 1 : 0) + (intervalDiffers ? 1 : 0);
 
   const set = (p) => onChange((cur) => ({ ...cur, ...p }));
@@ -142,6 +144,13 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
             {bot && !bot.config.enabled && <span className="text-pnl-danger">· bot desligado</span>}
           </p>
           {bot && <p className="text-[10px] leading-snug text-p5/60 mt-0.5">Depois do sinal o bot usa: {botExecutionText(bot.config)}</p>}
+          {v.candlePatterns && (
+            <ol className="mt-1 text-[10px] leading-snug text-p5/80">
+              {priceActionRuleSteps({ minBodyPct: v.minBodyPct, maxBodyPct: v.maxBodyPct }).map((s, i) => (
+                <li key={s.label}><b>{i + 1}. {s.label}:</b> {s.text}</li>
+              ))}
+            </ol>
+          )}
           {status === 'error' && <p className="text-[10px] text-pnl-danger mt-0.5">Não deu para carregar a config do bot. Tente de novo.</p>}
         </div>
         <button
@@ -155,7 +164,7 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
 
       <div className="grid gap-2 items-start" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))' }}>
         <Section title="Candle de explosão">
-          <RadioField label="Corpo mínimo" hint="Alta da abertura até o preço atual" value={v.minBodyPct} bot={b.minBodyPct}
+          <RadioField label={ALERT_LABEL} hint="Quanto o candle aberto precisa subir, da abertura até o preço atual" value={v.minBodyPct} bot={b.minBodyPct}
             options={opts(BREAKOUT_BODY_OPTIONS, value.minBodyPct, pct)} onChange={(x) => set({ minBodyPct: x })} />
           <RadioField label="Fechamento no alto" hint="Posição do preço entre a mínima e a máxima do candle" value={v.minClosePos} bot={b.minClosePos}
             options={opts(BREAKOUT_CLOSEPOS_OPTIONS, value.minClosePos, (o) => (Number(o) > 0 ? `${Math.round(Number(o) * 100)}%` : 'Não'))}
@@ -187,20 +196,28 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
           <RadioField label="Candle analisado" hint={t('ind.bb_out_candle_tip')} value={v.closedOnly} bot={b.closedOnly}
             options={[{ v: false, label: t('ind.bb_out_candle_current') }, { v: true, label: t('ind.bb_out_candle_closed') }]}
             onChange={(x) => set({ closedOnly: x })} />
-          <RadioField inline label="Só a 1ª explosão" hint="Tira a moeda que já explodiu nos 20 candles anteriores" value={v.firstOfMove} bot={b.firstOfMove}
+          <RadioField inline label="Só a 1ª explosão" hint="Tira a moeda que já explodiu nos candles anteriores" value={v.firstOfMove} bot={b.firstOfMove}
             options={YES_NO} onChange={(x) => set({ firstOfMove: x })} />
+          {v.firstOfMove && (
+            <RadioField label="Candles anteriores conferidos" value={v.firstOfMoveCandles} bot={b.firstOfMoveCandles}
+              options={opts(FIRST_OF_MOVE_OPTIONS, v.firstOfMoveCandles, String)} onChange={(x) => set({ firstOfMoveCandles: x })} />
+          )}
           <RadioField inline label="Exigir rompimento" hint="Preço acima da máxima dos 20 candles anteriores" value={v.requireBreakout} bot={b.requireBreakout}
             options={YES_NO} onChange={(x) => set({ requireBreakout: x })} />
           <RadioField label="O que confirma no fechamento"
-            hint={v.candlePatterns ? 'Corpo mínimo ou um padrão de alta; padrão de baixa sempre barra' : 'Vale só o corpo mínimo; não confere padrão de baixa'}
+            hint={v.candlePatterns ? 'Igual ao bot: só padrão de alta; padrão de baixa sempre barra' : 'Vale só a alta do alerta; não confere o padrão do candle'}
             value={v.candlePatterns} bot={b.candlePatterns}
-            options={[{ v: true, label: 'Corpo ou padrão de alta' }, { v: false, label: 'Só corpo' }]}
+            options={[{ v: true, label: 'Padrão de alta' }, { v: false, label: 'Só corpo' }]}
             onChange={(x) => set({ candlePatterns: x })} />
+          {v.candlePatterns && (
+            <RadioField label={MAX_BODY_LABEL} hint="Da abertura ao fechamento; só vale no candle já fechado" value={v.maxBodyPct} bot={b.maxBodyPct}
+              options={opts(BREAKOUT_MAXBODY_OPTIONS, value.maxBodyPct, (o) => (Number(o) > 0 ? `${o}%` : 'Não'))} onChange={(x) => set({ maxBodyPct: x })} />
+          )}
         </Section>
 
         {v.candlePatterns && (
           <Section
-            title={`Padrões de alta (${patterns.length} de ${ALL_BULLISH_PATTERNS.length})`}
+            title={`${PATTERNS_LABEL} (${patterns.length} de ${ALL_BULLISH_PATTERNS.length})`}
             right={(
               <div className="flex gap-2.5 shrink-0">
                 <button type="button" className={linkBtn} onClick={() => setPatterns(() => true)}>todos</button>
@@ -208,6 +225,7 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
               </div>
             )}
           >
+            {!patterns.length && <p className="text-[10px] text-pnl-danger">Nenhum marcado: nenhum candle fechado passa.</p>}
             <div className="grid gap-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
               {BULLISH_PATTERN_FIELDS.map((f) => {
                 const on = patterns.includes(f.key);

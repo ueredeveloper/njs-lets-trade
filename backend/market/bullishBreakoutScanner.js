@@ -26,14 +26,14 @@
  * Por padrão inclui o candle EM FORMAÇÃO (pega o estouro enquanto acontece); `closedOnly`
  * ignora o candle aberto (menos sinal falso — o candle aberto pode devolver a alta).
  *
- * `firstOfMove`: só vale a 1ª explosão do movimento — se algum dos `lookback` candles anteriores
+ * `firstOfMove`: só vale a 1ª explosão do movimento — se algum dos `firstOfMoveCandles` (10) candles anteriores
  * ao estouro também foi explosão (mesmos critérios), a moeda fica de fora. Caso INITUSDT 4h
  * 09–10/11/2026: explodiu às 13:00, 17:00 e 01:00 e o automático entrou nas três.
  *
  * `candlePatterns` (v1.189.0, regra do bot no fechamento — manualOcoWatcher#processCandleClose):
  * num candle FECHADO, padrão de baixa (bearishClosePattern: shooting star, enforcado, engolfo de
- * baixa…) tira a moeda; corpo abaixo de minBodyPct passa se o candle fechou num padrão de ALTA
- * (bullishClosePattern: martelo, engolfo de alta, marubozu…) E a máxima chegou a minBodyPct acima da
+ * baixa…) tira a moeda e só passa quem fechou num padrão de ALTA (v1.204.0, com qualquer corpo —
+ * bullishClosePattern: martelo, engolfo de alta, marubozu…) E cuja máxima chegou a minBodyPct acima da
  * abertura (risePct) — o bot só vê o candle se o scan pegou o corpo ≥ 5% com ele aberto, e o máximo
  * que o corpo chegou foi high − open. Volume, fechamento no alto e rompimento continuam exigidos.
  * No candle em formação não muda nada (padrão só existe no fechamento). firstOfMove continua
@@ -58,6 +58,7 @@ const isUntradableCategory = (sym) => getSymbolCategories(sym).some((c) => c ===
 const DEFAULTS = {
   interval: '4h',
   minBodyPct: 5,
+  maxBodyPct: 0, // só com candlePatterns no candle fechado (= bot no fechamento); 0 = desligado
   minVolumeRatio: 3,
   minClosePos: 0.4,
   lookback: 20,
@@ -65,8 +66,9 @@ const DEFAULTS = {
   requireBreakout: true,
   closedOnly: false,
   firstOfMove: false,
+  firstOfMoveCandles: 10, // quantos candles anteriores o firstOfMove olha (independente do lookback)
   candlePatterns: false,
-  // Padrões de alta aceitos com candlePatterns (null = todos; [] = só o corpo) — igual ao bot.
+  // Padrões de alta aceitos com candlePatterns (null = todos; [] = nenhum passa no fechado) — igual ao bot.
   bullishPatterns: null,
   minVolume24h: 1_000_000,
 };
@@ -103,6 +105,7 @@ function normalizeOptions(raw = {}) {
   const opts = {
     interval: raw.interval ?? DEFAULTS.interval,
     minBodyPct: num(raw.minBodyPct, DEFAULTS.minBodyPct),
+    maxBodyPct: num(raw.maxBodyPct, DEFAULTS.maxBodyPct),
     minVolumeRatio: num(raw.minVolumeRatio, DEFAULTS.minVolumeRatio),
     minClosePos: num(raw.minClosePos, DEFAULTS.minClosePos),
     lookback: Math.trunc(num(raw.lookback, DEFAULTS.lookback)),
@@ -110,16 +113,18 @@ function normalizeOptions(raw = {}) {
     requireBreakout: bool(raw.requireBreakout, DEFAULTS.requireBreakout),
     closedOnly: bool(raw.closedOnly, DEFAULTS.closedOnly),
     firstOfMove: bool(raw.firstOfMove, DEFAULTS.firstOfMove),
+    firstOfMoveCandles: Math.trunc(num(raw.firstOfMoveCandles, DEFAULTS.firstOfMoveCandles)),
     candlePatterns: bool(raw.candlePatterns, DEFAULTS.candlePatterns),
     bullishPatterns: parsePatterns(raw.bullishPatterns),
     minVolume24h: num(raw.minVolume24h, DEFAULTS.minVolume24h),
   };
   if (!VALID_INTERVALS.includes(opts.interval)) throw new Error(`intervalo inválido: ${opts.interval}`);
-  for (const k of ['minBodyPct', 'minVolumeRatio', 'minClosePos', 'minVolume24h']) {
+  for (const k of ['minBodyPct', 'maxBodyPct', 'minVolumeRatio', 'minClosePos', 'minVolume24h']) {
     if (!Number.isFinite(opts[k]) || opts[k] < 0) throw new Error(`${k} inválido: ${raw[k]}`);
   }
   if (opts.minClosePos > 1) throw new Error(`minClosePos deve estar entre 0 e 1: ${raw.minClosePos}`);
   if (!(opts.lookback >= 2 && opts.lookback <= 500)) throw new Error(`lookback inválido: ${raw.lookback}`);
+  if (!(opts.firstOfMoveCandles >= 1 && opts.firstOfMoveCandles <= 100)) throw new Error(`firstOfMoveCandles inválido: ${raw.firstOfMoveCandles}`);
   if (!(opts.withinCandles >= 1 && opts.withinCandles <= 100)) throw new Error(`withinCandles inválido: ${raw.withinCandles}`);
   return opts;
 }
@@ -156,15 +161,19 @@ function evaluateBullishBreakout(candles, options, nowMs = Date.now()) {
   const risePct = ((cur.high - cur.open) / cur.open) * 100;
   const closed = cur.openTime + ivMs <= nowMs;
 
-  // Regra do bot no fechamento (candlePatterns): padrão de baixa barra; padrão de alta dispensa o corpo.
+  // Regra do bot no fechamento (candlePatterns): padrão de baixa barra; só padrão de alta
+  // autoriza — o corpo mínimo só conta como alerta (a máxima ter passado dele).
   let bullishPattern = null;
   if (opts.candlePatterns && closed) {
     const last4 = prev.slice(-4);
+    if (opts.maxBodyPct > 0 && bodyPct > opts.maxBodyPct) return null;
     if (bearishClosePattern(cur, last4)) return null;
     bullishPattern = bullishClosePattern(cur, last4, opts.bullishPatterns);
   }
-  let authorizedBy = bodyPct >= opts.minBodyPct ? 'body' : null;
-  if (!authorizedBy && bullishPattern && risePct >= opts.minBodyPct) authorizedBy = 'pattern';
+  let authorizedBy = null;
+  if (opts.candlePatterns && closed) {
+    if (bullishPattern && risePct >= opts.minBodyPct) authorizedBy = 'pattern';
+  } else if (bodyPct >= opts.minBodyPct) authorizedBy = 'body';
 
   if (!authorizedBy || volumeRatio < opts.minVolumeRatio || closePos < opts.minClosePos) return null;
   if (opts.requireBreakout && !brokeOut) return null;
@@ -211,7 +220,7 @@ function findRecentBreakout(candles, options, nowMs = Date.now()) {
   if (!best) return null;
   if (opts.firstOfMove) {
     const at = cs.length - 1 - best.candlesAgo;
-    for (let j = at - 1; j >= Math.max(opts.lookback, at - opts.lookback); j--) {
+    for (let j = at - 1; j >= Math.max(opts.lookback, at - opts.firstOfMoveCandles); j--) {
       if (evaluateBullishBreakout(cs.slice(0, j + 1), { ...opts, closedOnly: false, candlePatterns: false }, nowMs)) return null;
     }
   }
@@ -222,7 +231,7 @@ function findRecentBreakout(candles, options, nowMs = Date.now()) {
 /**
  * Todos os candles de explosão de uma série (histórico de UMA moeda — seta do sinal no gráfico).
  * Cada candle é avaliado com os `lookback` anteriores a ele, como no scan; com firstOfMove, um
- * candle só vale se nenhum dos `lookback` anteriores também foi explosão. O último candle entra
+ * candle só vale se nenhum dos `firstOfMoveCandles` anteriores também foi explosão. O último candle entra
  * mesmo em formação (closed=false). Devolve em ordem cronológica.
  */
 function findBreakoutSignals(candles, options, nowMs = Date.now()) {
@@ -235,7 +244,7 @@ function findBreakoutSignals(candles, options, nowMs = Date.now()) {
   const out = [];
   for (let i = 0; i < hits.length; i++) {
     if (!hits[i]) continue;
-    if (opts.firstOfMove && bodyHits.slice(Math.max(0, i - opts.lookback), i).some(Boolean)) continue;
+    if (opts.firstOfMove && bodyHits.slice(Math.max(0, i - opts.firstOfMoveCandles), i).some(Boolean)) continue;
     out.push(hits[i]);
   }
   return out;
@@ -258,8 +267,9 @@ function buildFilterName(opts) {
   if (opts.withinCandles > 1) parts.push(`n${opts.withinCandles}`);
   if (opts.requireBreakout) parts.push('r');
   if (opts.closedOnly) parts.push('fechado');
-  if (opts.firstOfMove) parts.push('1a');
+  if (opts.firstOfMove) parts.push(opts.firstOfMoveCandles === DEFAULTS.firstOfMoveCandles ? '1a' : `1a${opts.firstOfMoveCandles}`);
   if (opts.candlePatterns) parts.push('pa');
+  if (opts.candlePatterns && opts.maxBodyPct > 0) parts.push(`x${opts.maxBodyPct}`);
   if (opts.candlePatterns && opts.bullishPatterns && opts.bullishPatterns.length < BULLISH_PATTERNS.length) parts.push(`p${opts.bullishPatterns.length}`);
   // Volume 24h fora do padrão (1M) entra no nome, senão buscas com 0,5M e 1M viram o mesmo filtro.
   if (opts.minVolume24h !== DEFAULTS.minVolume24h) parts.push(`vol${opts.minVolume24h / 1e6}M`);
@@ -283,8 +293,8 @@ async function scanBullishBreakouts(rawOptions = {}, { log = () => {} } = {}) {
   const now = Date.now();
   await runWithConcurrency(candidates, async (symbol) => {
     try {
-      // firstOfMove avalia também os `lookback` candles antes do estouro, cada um com o seu histórico.
-      const extra = opts.firstOfMove ? opts.lookback : 0;
+      // firstOfMove avalia também os `firstOfMoveCandles` candles antes do estouro, cada um com o seu histórico.
+      const extra = opts.firstOfMove ? opts.firstOfMoveCandles : 0;
       const candles = await fetchKlines(symbol, opts.interval, opts.lookback + opts.withinCandles + 1 + extra);
       const r = findRecentBreakout(candles, opts, now);
       if (r) hits.push({ symbol, ...r, volume24h: volume24h.get(symbol) });

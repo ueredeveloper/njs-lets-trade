@@ -1,8 +1,10 @@
 // Explosão de Alta (Analisar indicadores) — opções dos filtros e leitura da config do bot price action.
 import { getPriceActionConfig } from '../services/api';
-import { BULLISH_PATTERN_FIELDS } from '../constants/priceActionFields';
+import { BULLISH_PATTERN_FIELDS, FIRST_OF_MOVE_DEFAULT } from '../constants/priceActionFields';
 
 export const BREAKOUT_BODY_OPTIONS = ['2', '3', '4', '5', '7', '10', '15'];
+// Corpo máximo no candle fechado (0 = sem limite) — o bot não compra acima dele.
+export const BREAKOUT_MAXBODY_OPTIONS = ['0', '10', '12', '15', '20', '30'];
 export const BREAKOUT_VOLUME_OPTIONS = ['0', '1.5', '2', '3', '5', '10'];
 // Volume 24h mínimo (USDT), 0 = desligado — mesmas opções de Configurações → Price action.
 export const BREAKOUT_VOL24H_OPTIONS = ['0', '250000', '500000', '1000000', '2000000', '5000000', '10000000', '20000000', '50000000'];
@@ -24,10 +26,12 @@ function botBreakoutDefaults(pa) {
   return {
     intervals: ['4h'],
     minBodyPct: String(pa.minBodyPct ?? 5),
+    maxBodyPct: String(pa.maxBodyPct ?? 15),
     minVolumeRatio: String(pa.minVolumeRatio ?? 0),
     minClosePos: String(pa.minClosePos ?? 0.4),
     requireBreakout: pa.requireBreakout === true,
     firstOfMove: pa.firstOfMove !== false,
+    firstOfMoveCandles: String(pa.firstOfMoveCandles ?? FIRST_OF_MOVE_DEFAULT),
     // O bot avalia o candle em formação na varredura e confere padrões no fechamento.
     closedOnly: false,
     candlePatterns: true,

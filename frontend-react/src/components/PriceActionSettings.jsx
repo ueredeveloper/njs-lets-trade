@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getPriceActionConfig, savePriceActionConfig, getPriceActionMarketState } from '../services/api';
 import CandlePatternIcon from './CandlePatternIcon';
-import { BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
+import { ALERT_LABEL, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, priceActionRuleSteps, BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
 
 // Configurações → Price action: config do bot "Explosão de Alta automática"
 // (backend/bot/breakout-auto/priceActionConfig.js), gravada em price_action_bot_config pelo botão
@@ -168,10 +168,19 @@ export default function PriceActionSettings({ open, inp }) {
         label="Bot ligado" hint="desligado: para de criar ordens novas (as abertas continuam com a OCO)" />
 
       <Card title="Entrada (candle 4h)" tone={{ background: '#0f1a14', border: '1px solid #2a4a3a' }}>
+        <ol className="text-[11px] text-p5/80 mb-2 leading-relaxed">
+              {priceActionRuleSteps({ minBodyPct: cfg.minBodyPct, maxBodyPct: cfg.maxBodyPct ?? 15 }).map((s, i) => (
+                <li key={s.label}><b>{i + 1}. {s.label}:</b> {s.text}</li>
+              ))}
+            </ol>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Corpo mínimo (%)">
+          <Field label={`${ALERT_LABEL} (%)`}>
             <input type="number" min={0.5} max={50} step={0.5} className={field} value={cfg.minBodyPct}
               onChange={(e) => patch({ minBodyPct: num(e.target.value) })} />
+          </Field>
+          <Field label={`${MAX_BODY_LABEL} (%, 0 = sem limite)`}>
+            <input type="number" min={0} max={500} step={0.5} className={field} value={cfg.maxBodyPct ?? 15}
+              onChange={(e) => patch({ maxBodyPct: num(e.target.value) })} />
           </Field>
           <Field label="Volume 24h mínimo">
             <select className={field} value={cfg.minVolume24h} onChange={(e) => patch({ minVolume24h: Number(e.target.value) })}>
@@ -200,15 +209,23 @@ export default function PriceActionSettings({ open, inp }) {
           </Field>
         </div>
         <div className="mt-2">
-          <Check checked={cfg.firstOfMove} onChange={(v) => patch({ firstOfMove: v })} label="Só a 1ª explosão do movimento" />
+          <Check checked={cfg.firstOfMove} onChange={(v) => patch({ firstOfMove: v })} label="Só a 1ª explosão" hint="tira a moeda que já explodiu nos candles anteriores" />
+          {cfg.firstOfMove && (
+            <div className="ml-5 my-1.5 max-w-[180px]">
+              <Field label="Candles anteriores conferidos">
+                <select className={field} value={cfg.firstOfMoveCandles ?? FIRST_OF_MOVE_DEFAULT} onChange={(e) => patch({ firstOfMoveCandles: Number(e.target.value) })}>
+                  {FIRST_OF_MOVE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </Field>
+            </div>
+          )}
           <Check checked={!!cfg.requireBreakout} onChange={(v) => patch({ requireBreakout: v })}
             label="Exigir rompimento" hint="fechar acima da máxima dos 20 candles anteriores" />
         </div>
-        <p className="text-[10px] text-p5/40 mt-1 leading-relaxed">Compra a mercado no fechamento do candle: corpo ≥ mínimo ou padrão de alta, nunca padrão de baixa.</p>
       </Card>
 
       <Card
-        title="Padrões de alta"
+        title={PATTERNS_LABEL}
         tone={{ background: '#0f1520', border: '1px solid #2a3a4a' }}
         right={(
           <div className="flex gap-2 text-[10px] shrink-0">
@@ -217,7 +234,7 @@ export default function PriceActionSettings({ open, inp }) {
           </div>
         )}
       >
-        <p className="text-[10px] text-p5/40 mb-2 leading-relaxed">Liberam a entrada com corpo abaixo do mínimo.</p>
+        <p className="text-[10px] text-p5/40 mb-2 leading-relaxed">O candle precisa fechar em um dos marcados.</p>
         <div className="flex flex-col gap-1.5">
           {BULLISH_PATTERN_FIELDS.map((f) => {
             const on = cfg.bullishPatterns.includes(f.key);
@@ -236,7 +253,7 @@ export default function PriceActionSettings({ open, inp }) {
           })}
         </div>
         <p className="text-[10px] text-p5/40 mt-2 leading-relaxed">
-          Nenhum marcado = só entra pelo corpo mínimo. Padrões de baixa (estrela cadente, martelo invertido, doji lápide, enforcado,
+          Nenhum marcado = o bot não compra. Padrões de baixa (estrela cadente, martelo invertido, doji lápide, enforcado,
           engolfo de baixa, topo pinça) sempre barram a compra.
         </p>
       </Card>

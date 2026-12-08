@@ -489,6 +489,13 @@ da compra (`GET /services/manual-oco-orders/:id/oco-review`, `POST …/fix`, `ba
 roda no Express, só Binance): confere mãe + filhas do martingale × OCOs abertas — cancela OCO duplicada (sem
 dono, igual à de uma perna que já tem a dela), adota OCO aberta não rastreada que casa com a perna sem OCO,
 senão coloca a OCO que falta (alvo/stop da linha, limitada ao saldo livre); OCO desconhecida só é listada.
+**Só padrão de alta no fechamento (v1.204.0 — vale sobre o que está acima):** o corpo ≥ `minBodyPct` (5%) só dá o
+ALERTA na varredura (candle aberto). No fechamento, compra SÓ se `bullishClosePattern` achar um padrão de alta marcado na
+config, com qualquer corpo (candle verde, `minClosePos`, filtros de mercado e veto do padrão de baixa seguem valendo);
+corpo grande sem padrão → CLOSED "sem padrão de alta no fechamento". Lista de padrões vazia = não compra. **Corpo máximo**
+(`maxBodyPct`, 15; 0 = off): abertura→fechamento ACIMA disso não compra ("subiu demais"), conferido só no fechamento.
+**1ª explosão** olha os `firstOfMoveCandles` candles anteriores (5/10/15/20/25, padrão 10; era 20 = `lookback`). Mesma regra no
+scanner (`candlePatterns`), na seta do favorito B e na caixa Price action. `authorizedBy 'body'` só em ordens antigas.
 **Seta do sinal no favorito B (v1.180.0):** clicar numa moeda do favorito Binance desenha a seta amarela
 no candle 4h de cada Explosão automática, com ou sem entrada — `GET /services/bullish-breakout/signals?symbol=`
 junta as ordens do automático (`manual_oco_orders`, desfecho pelo status/erro: sem saldo, padrão de baixa…)

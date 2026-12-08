@@ -53,7 +53,7 @@ function autoRow(extra = {}) {
 
 test('no fechamento confirmado NÃO compra: arma limit 5% abaixo com prazo de 12h', async () => {
   jest.spyOn(Date, 'now').mockReturnValue(OPEN_T + H4 + 60_000);
-  fetchClosedCandle.mockResolvedValue({ open: 80, high: 104, low: 78, close: 100 });
+  fetchClosedCandle.mockResolvedValue({ open: 90, high: 100.5, low: 89.5, close: 100, prev: [] });
   fetchKlines.mockResolvedValue([{ openTime: OPEN_T }]);
   await processRow(autoRow(), log);
   expect(adapter.marketBuy).not.toHaveBeenCalled();
@@ -61,9 +61,9 @@ test('no fechamento confirmado NÃO compra: arma limit 5% abaixo com prazo de 12
   expect(patch.entry_kind).toBe('limit');
   expect(patch.entry_price).toBeCloseTo(95);
   expect(patch.target_price).toBeCloseTo(104.5);
-  expect(patch.stop_price).toBeCloseTo(85.5); // metade do candle 91 > piso 85,5
+  expect(patch.stop_price).toBeCloseTo(85.5); // metade do candle 95 > piso 85,5
   expect(patch.close_condition.limitExpiresAt).toBe(OPEN_T + H4 + 12 * 3600_000);
-  expect(patch.close_condition.exitCandle).toEqual({ high: 104, low: 78, close: 100 });
+  expect(patch.close_condition.exitCandle).toEqual({ high: 100.5, low: 89.5, close: 100 });
   Date.now.mockRestore();
 });
 
@@ -100,7 +100,7 @@ test('prazo vencido sem encher → CLOSED, sem comprar', async () => {
 
 test('ordem sem entryDiscount (antiga) continua comprando a mercado no fechamento', async () => {
   jest.spyOn(Date, 'now').mockReturnValue(OPEN_T + H4 + 60_000);
-  fetchClosedCandle.mockResolvedValue({ open: 80, high: 104, low: 78, close: 100 });
+  fetchClosedCandle.mockResolvedValue({ open: 90, high: 100.5, low: 89.5, close: 100, prev: [] });
   fetchKlines.mockResolvedValue([{ openTime: OPEN_T }]);
   const row = autoRow();
   delete row.close_condition.entryDiscount;
@@ -163,6 +163,42 @@ describe('Explosão automática: corpo abaixo de 5% mas candle de alta (v1.187.0
     // grava qual regra autorizou (seta do gráfico mostra "entrou por Marubozu de alta")
     const patch = sbReq.mock.calls.find(([m, , b]) => m === 'PATCH' && b?.close_condition?.closeCheck)[2];
     expect(patch.close_condition.closeCheck).toEqual({ authorizedBy: 'pattern', bullishPattern: 'bullish marubozu', bodyPct: 3 });
+    Date.now.mockRestore();
+  });
+
+  test('corpo +12% sem padrão de alta → CLOSED, não compra (v1.204.0)', async () => {
+    evaluateBullishBreakout.mockImplementation(() => ({ ok: true }));
+    jest.spyOn(Date, 'now').mockReturnValue(OPEN_T + H4 + 60_000);
+    fetchClosedCandle.mockResolvedValue({ open: 100, high: 118, low: 98, close: 112, prev: [] });
+    fetchKlines.mockResolvedValue([{ openTime: OPEN_T }]);
+    await processRow(noDiscount(), log);
+    expect(adapter.marketBuy).not.toHaveBeenCalled();
+    const patch = sbReq.mock.calls.find(([m]) => m === 'PATCH')[2];
+    expect(patch.status).toBe('CLOSED');
+    expect(patch.error).toMatch(/sem padrão de alta/);
+    Date.now.mockRestore();
+  });
+
+  test.each([[115, true], [119, false]])('marubozu de 100 → %d: compra = %s (corpo máximo 15%%)', async (close, buys) => {
+    evaluateBullishBreakout.mockImplementation(() => ({ ok: true }));
+    jest.spyOn(Date, 'now').mockReturnValue(OPEN_T + H4 + 60_000);
+    fetchClosedCandle.mockResolvedValue({ open: 100, high: close + 0.2, low: 99.9, close, prev: [] });
+    fetchKlines.mockResolvedValue([{ openTime: OPEN_T }]);
+    await processRow(noDiscount(), log);
+    expect(adapter.marketBuy).toHaveBeenCalledTimes(buys ? 1 : 0);
+    if (!buys) expect(sbReq.mock.calls.find(([m]) => m === 'PATCH')[2]).toMatchObject({ status: 'CLOSED', error: expect.stringMatching(/subiu demais/) });
+    Date.now.mockRestore();
+  });
+
+  test('corpo máximo 0 = desligado', async () => {
+    evaluateBullishBreakout.mockImplementation(() => ({ ok: true }));
+    jest.spyOn(Date, 'now').mockReturnValue(OPEN_T + H4 + 60_000);
+    fetchClosedCandle.mockResolvedValue({ open: 100, high: 119.2, low: 99.9, close: 119, prev: [] });
+    fetchKlines.mockResolvedValue([{ openTime: OPEN_T }]);
+    const row = noDiscount();
+    row.close_condition.confirmBreakout.maxBodyPct = 0;
+    await processRow(row, log);
+    expect(adapter.marketBuy).toHaveBeenCalled();
     Date.now.mockRestore();
   });
 
