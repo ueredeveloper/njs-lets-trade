@@ -207,15 +207,26 @@ export default function ManualOcoOrdersPanel({ orders, marketPrice, onChanged })
           : null;
         return (
           <div key={o.id} className="border-b border-slate-700 py-1 last:border-b-0">
-            <div className="flex items-center justify-between gap-1">
-              <span className="font-bold">
-                #{o.id} · {Number(o.usdt)} USDT
-                {isMartingaleChild(o) && <span className="text-cyan-400"> · mg da #{o.close_condition.parentId}</span>}
-              </span>
-              <span className={noOco ? 'font-bold text-red-400' : mounted ? 'text-green-400' : 'text-sky-300'}>
-                {STATUS_LABEL[o.status] ?? o.status}
-              </span>
-            </div>
+            {/* Detalhes da ordem (compra/alvo/stop/regra de queda) num acordeão FECHADO: o resumo
+                fica no título (#id · USDT · status · agora %) pra não cobrir o gráfico. <details> é
+                estado do DOM, então continua aberto nos re-renders do poll de 10s. */}
+            <details className="rounded border border-slate-700">
+              <summary className="cursor-pointer select-none px-1 py-0.5 hover:text-white">
+                <span className="font-bold">
+                  #{o.id} · {Number(o.usdt)} USDT
+                  {isMartingaleChild(o) && <span className="text-cyan-400"> · mg da #{o.close_condition.parentId}</span>}
+                </span>
+                {' · '}
+                <span className={noOco ? 'font-bold text-red-400' : mounted ? 'text-green-400' : 'text-sky-300'}>
+                  {STATUS_LABEL[o.status] ?? o.status}
+                </span>
+                {mounted && marketPrice && entry > 0 && (
+                  <span className={marketPrice >= entry ? 'text-green-400' : 'text-red-400'}>
+                    {' · '}<span className="font-bold">{fmtPct(entry, marketPrice)}</span>
+                  </span>
+                )}
+              </summary>
+              <div className="px-1 pb-1">
             {mounted ? (
               <div>
                 compra {fmtPrice(entry)}
@@ -254,6 +265,8 @@ export default function ManualOcoOrdersPanel({ orders, marketPrice, onChanged })
                 </div>
               );
             })()}
+              </div>
+            </details>
             {o.error && <div className={`break-words ${noOco ? 'text-red-400' : 'text-amber-300'}`}>{o.error}</div>}
             {/* Ações da posição comprada (martingale/alvo na entrada agora, vender, revisar) num
                 acordeão FECHADO — ficam à mão sem ocupar o card (e o gráfico). <details> é estado do
