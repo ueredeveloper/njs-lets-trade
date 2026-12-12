@@ -76,6 +76,12 @@ function buildConfig(pa = PA_DEFAULTS) {
 const CONFIG = buildConfig();
 const SCAN_EVERY_MS = 15 * 60_000;
 const FIRST_SCAN_DELAY_MS = 60_000;
+// Varredura pós-fechamento: roda POST_CLOSE_DELAY_MS depois do fechamento de cada candle (a Binance
+// leva alguns segundos pra fechar o candle) e tenta de novo, se falhar/estiver ocupada, até
+// POST_CLOSE_WINDOW_MS depois do fechamento.
+const POST_CLOSE_DELAY_MS = 30_000;
+const POST_CLOSE_RETRY_MS = 30_000;
+const POST_CLOSE_WINDOW_MS = 5 * 60_000;
 
 function fmt(p) {
   return Number.isFinite(Number(p)) ? String(Number(Number(p).toPrecision(6))) : '—';
@@ -161,6 +167,43 @@ async function runCycle(log) {
   const { list, meta } = await scanBullishBreakouts({
     interval: CONFIG.interval, ...CONFIG.scan, withinCandles: 1, closedOnly: false,
   });
+  await createOrders(list, meta, CONFIG, log, { postClose: false });
+}
+
+/**
+ * Janela da varredura pós-fechamento: o candle que fechou por último e se ainda estamos a até
+ * POST_CLOSE_WINDOW_MS do fechamento dele. Função pura (testada).
+ */
+function postCloseWindow(nowMs, ivMs, windowMs = POST_CLOSE_WINDOW_MS) {
+  const closeAt = Math.floor(nowMs / ivMs) * ivMs;
+  return { openTime: closeAt - ivMs, closeAt, open: nowMs - closeAt <= windowMs };
+}
+
+/**
+ * Varredura PÓS-FECHAMENTO (caso CITYUSDT 12/12 05:00 BRT): a varredura de 15 em 15 min só cria a
+ * ordem se pegar o candle ABERTO com corpo >= minBodyPct naquele instante — uma explosão que dura
+ * poucos minutos ou vem no fim do candle passa entre duas varreduras e nunca vira ordem, mesmo
+ * fechando num padrão de alta. Esta passa logo depois do fechamento (até 5 min) olhando o candle
+ * FECHADO com a regra do fechamento (candlePatterns: padrão de alta marcado + máxima >= minBodyPct,
+ * corpo <= maxBodyPct, sem padrão de baixa) e cria a ordem 'candle_close' que faltou — o watcher
+ * reconfere e compra a mercado no próximo passe (closeAt já passou). Moeda que já tem ordem daquele
+ * candle é pulada (a varredura normal pegou).
+ */
+async function runPostCloseCycle(log) {
+  const CONFIG = buildConfig(await loadPriceActionConfig(sbReq, process.env.SUPABASE_DEFAULT_USER_ID));
+  if (!CONFIG.enabled) return;
+  const w = postCloseWindow(Date.now(), intervalMs(CONFIG.interval));
+  if (!w.open) return;
+  const { list, meta } = await scanBullishBreakouts({
+    interval: CONFIG.interval, ...CONFIG.scan, withinCandles: 1, closedOnly: true,
+    candlePatterns: true, bullishPatterns: CONFIG.bullishPatterns,
+  });
+  const fresh = list.filter((sym) => meta.breakouts[sym].openTime === w.openTime);
+  log(`🔎 [Explosão auto] varredura pós-fechamento do candle ${CONFIG.interval} de ${fmtBrt(w.openTime)}: ${fresh.length} com padrão de alta${fresh.length ? ` (${fresh.join(', ')})` : ''}`);
+  await createOrders(fresh, meta, CONFIG, log, { postClose: true });
+}
+
+async function createOrders(list, meta, CONFIG, log, { postClose }) {
   if (!list.length) return;
 
   const live = await sbReq('GET', ORDERS, null,
@@ -169,6 +212,7 @@ async function runCycle(log) {
   let activeAuto = live.filter((o) => o.close_condition?.source === SOURCE).length;
   const userId = process.env.SUPABASE_DEFAULT_USER_ID;
   for (const [k, at] of regimeRefused) if (Date.now() - at > 8 * 3600_000) regimeRefused.delete(k);
+  const ivMs = intervalMs(CONFIG.interval);
 
   for (const symbol of list) {
     const b = meta.breakouts[symbol];
@@ -177,24 +221,28 @@ async function runCycle(log) {
     const same = await sbReq('GET', ORDERS, null,
       `?symbol=eq.${symbol}&close_condition->>source=eq.${SOURCE}&close_condition->>candleOpenTime=eq.${b.openTime}&select=id&limit=1`);
     if (same?.length) continue;
+    const what = postClose
+      ? `fechou em ${b.bullishPattern} (corpo +${b.bodyPct}%, máx. +${b.risePct}%)`
+      : `explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×)`;
     if (activeAuto >= CONFIG.maxActive) {
-      log(`🚀 [Explosão auto] ${symbol} explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×) mas já há ${activeAuto}/${CONFIG.maxActive} ordens automáticas — pulada`);
+      log(`🚀 [Explosão auto] ${symbol} ${what} mas já há ${activeAuto}/${CONFIG.maxActive} ordens automáticas — pulada`);
       continue;
     }
-    // Filtros de mercado (v1.191.0) no estado ATUAL (MACD 4h já com o preço do candle aberto —
-    // v1.203.0) — reconferidos no fechamento pelo watcher, que é quem compra.
-    const rg = await checkMarketRegime(symbol, Date.now(), CONFIG.regime, { liveCandle: true });
+    // Filtros de mercado (v1.191.0). Varredura normal: estado ATUAL (MACD 4h já com o preço do candle
+    // aberto — v1.203.0). Pós-fechamento: só candles fechados até o fechamento, igual ao watcher.
+    const closeAt = b.openTime + ivMs;
+    const rg = postClose
+      ? await checkMarketRegime(symbol, closeAt, CONFIG.regime)
+      : await checkMarketRegime(symbol, Date.now(), CONFIG.regime, { liveCandle: true });
     if (!rg.ok) {
       const key = `${symbol}|${b.openTime}`;
       if (!regimeRefused.has(key)) {
         regimeRefused.set(key, Date.now());
-        log(`⏭️  [Explosão auto] ${symbol} explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×) mas o filtro de mercado barrou: ${rg.reason}`);
+        log(`⏭️  [Explosão auto] ${symbol} ${what} mas o filtro de mercado barrou: ${rg.reason}`);
       }
       continue;
     }
 
-    const ivMs = intervalMs(CONFIG.interval);
-    const closeAt = b.openTime + ivMs;
     const preview = exitLevels(b.close, b);
     const [row] = await sbReq('POST', ORDERS, {
       symbol, exchange: 'binance', usdt: CONFIG.usdt,
@@ -203,7 +251,8 @@ async function runCycle(log) {
       close_condition: {
         interval: CONFIG.interval, candleOpenTime: b.openTime, closeAt,
         source: SOURCE,
-        confirmBreakout: { ...meta.options, withinCandles: 1, closedOnly: false },
+        // candlePatterns fica de fora: o watcher faz a regra do fechamento ele mesmo.
+        confirmBreakout: { ...meta.options, withinCandles: 1, closedOnly: false, candlePatterns: false },
         exit: CONFIG.exit,
         ...(CONFIG.regime && { regime: CONFIG.regime }),
         bullishPatterns: CONFIG.bullishPatterns,
@@ -211,6 +260,7 @@ async function runCycle(log) {
         detected: {
           bodyPct: b.bodyPct, volumeRatio: b.volumeRatio, closePos: b.closePos, breakoutPct: b.breakoutPct,
           regime: rg.details,
+          ...(postClose && { postClose: true, bullishPattern: b.bullishPattern, risePct: b.risePct }),
         },
       },
     }) ?? [];
@@ -226,12 +276,16 @@ async function runCycle(log) {
         log(`⚠️  [Explosão auto] ${symbol}: favorito Binance falhou (${err.message})`);
       }
     }
-    const txt = `${symbol} ${CONFIG.interval} explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×, rompeu +${b.breakoutPct}%) — `
-      + `ordem #${row.id} de ${CONFIG.usdt} USDT: no fechamento ${fmtBrt(closeAt)}, se fechar em padrão de alta`
-      + `${CONFIG.scan.maxBodyPct > 0 ? ` com corpo até ${CONFIG.scan.maxBodyPct}%` : ''}, ${CONFIG.entry
-        ? `arma a entrada ${CONFIG.entry.discountPct}% abaixo do fechamento (espera até ${CONFIG.entry.waitHours}h)`
-        : 'compra a mercado'} · alvo +${CONFIG.exit.targetPct}% / stop −${CONFIG.exit.minStopPct}%${onDropLabel(CONFIG.exit.onDrop)}`
+    const tail = `alvo +${CONFIG.exit.targetPct}% / stop −${CONFIG.exit.minStopPct}%${onDropLabel(CONFIG.exit.onDrop)}`
       + `${rg.details.gainerRank ? ` · #${rg.details.gainerRank} em alta 24h` : ''} · filtros: ${regimeLabel(CONFIG.regime)}${favTxt}`;
+    const txt = postClose
+      ? `${symbol} ${CONFIG.interval} ${what} às ${fmtBrt(closeAt)} — a varredura do candle aberto não pegou; `
+        + `ordem #${row.id} de ${CONFIG.usdt} USDT: compra a mercado agora (pós-fechamento) · ${tail}`
+      : `${symbol} ${CONFIG.interval} explodiu (corpo +${b.bodyPct}%, vol ${b.volumeRatio}×, rompeu +${b.breakoutPct}%) — `
+        + `ordem #${row.id} de ${CONFIG.usdt} USDT: no fechamento ${fmtBrt(closeAt)}, se fechar em padrão de alta`
+        + `${CONFIG.scan.maxBodyPct > 0 ? ` com corpo até ${CONFIG.scan.maxBodyPct}%` : ''}, ${CONFIG.entry
+          ? `arma a entrada ${CONFIG.entry.discountPct}% abaixo do fechamento (espera até ${CONFIG.entry.waitHours}h)`
+          : 'compra a mercado'} · ${tail}`;
     log(`🚀 [Explosão auto] ${txt}`);
     sendWhatsApp(`🚀 Explosão de Alta: ${txt}`).catch((err) => log(`⚠️  [Explosão auto] WhatsApp falhou: ${err.message}`));
   }
@@ -264,7 +318,40 @@ function startBullishBreakoutAuto({ log = console.log } = {}) {
     }
   };
   setTimeout(pass, FIRST_SCAN_DELAY_MS);
+
+  // Pós-fechamento: uma vez por candle, logo depois de ele fechar (ver runPostCloseCycle). Divide a
+  // trava com a varredura normal — ocupada ou falhou, tenta de novo enquanto a janela de 5 min durar.
+  const ivMs = intervalMs(CONFIG.interval);
+  let postCloseDone = null;
+  let postCloseTimer = null;
+  const schedulePostClose = (delayMs) => {
+    clearTimeout(postCloseTimer);
+    postCloseTimer = setTimeout(postClosePass, delayMs);
+    postCloseTimer.unref?.();
+  };
+  const nextClose = () => {
+    const now = Date.now();
+    return Math.floor(now / ivMs) * ivMs + ivMs + POST_CLOSE_DELAY_MS - now;
+  };
+  async function postClosePass() {
+    const w = postCloseWindow(Date.now(), ivMs);
+    if (!w.open || postCloseDone === w.openTime) return schedulePostClose(nextClose());
+    if (running) return schedulePostClose(POST_CLOSE_RETRY_MS);
+    running = true;
+    try {
+      await runPostCloseCycle(log);
+      postCloseDone = w.openTime;
+    } catch (err) {
+      log(`⚠️  [Explosão auto] varredura pós-fechamento falhou: ${err.message}`);
+    } finally {
+      running = false;
+    }
+    schedulePostClose(postCloseDone === w.openTime ? nextClose() : POST_CLOSE_RETRY_MS);
+  }
+  // Bot subiu dentro da janela de um fechamento → já confere aquele candle.
+  schedulePostClose(postCloseWindow(Date.now(), ivMs).open ? POST_CLOSE_DELAY_MS : nextClose());
+
   return setInterval(pass, SCAN_EVERY_MS);
 }
 
-module.exports = { startBullishBreakoutAuto, exitLevels, buildConfig, regimeLabel, CONFIG, SOURCE };
+module.exports = { startBullishBreakoutAuto, exitLevels, buildConfig, regimeLabel, postCloseWindow, CONFIG, SOURCE, POST_CLOSE_WINDOW_MS };

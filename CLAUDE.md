@@ -14,6 +14,7 @@ When presenting times to the user (signals, entries, exits, stops, candles, logs
 - Atrás de `origin/main` e working tree limpo → `git pull --ff-only` e segue.
 - Atrás mas com arquivos modificados, ou histórico divergente → **não** puxa: avisa o usuário e espera a decisão (nunca `reset --hard`/`stash` sem pedir).
 - Pedido longo: refaça a checagem antes da 1ª edição se passou tempo, ou se o usuário disser que fez pull/push.
+- **Diga na resposta** o resultado da checagem antes de modificar qualquer arquivo ("em dia com origin/main" / "puxei X → Y").
 
 Vale também pro diagnóstico: analisar código desatualizado gera conclusão errada. Isso é sobre o checkout DESTA máquina — o código do Termux (bots) é outra coisa e o usuário atualiza lá manualmente.
 
@@ -496,6 +497,11 @@ corpo grande sem padrão → CLOSED "sem padrão de alta no fechamento". Lista d
 (`maxBodyPct`, 15; 0 = off): abertura→fechamento ACIMA disso não compra ("subiu demais"), conferido só no fechamento.
 **1ª explosão** olha os `firstOfMoveCandles` candles anteriores (5/10/15/20/25, padrão 10; era 20 = `lookback`). Mesma regra no
 scanner (`candlePatterns`), na seta do favorito B e na caixa Price action. `authorizedBy 'body'` só em ordens antigas.
+**Varredura pós-fechamento:** além da de 15 em 15 min (candle aberto), `runPostCloseCycle` roda 30s depois do
+fechamento de cada candle 4h (tenta de novo até 5 min) olhando o candle FECHADO com a regra do fechamento
+(`closedOnly` + `candlePatterns`) e cria a ordem `candle_close` que faltou (`detected.postClose`) — o watcher compra no
+próximo passe. Caso CITYUSDT 12/12 05:00 BRT: corpo ≥ 5% só por poucos minutos, nenhuma varredura pegou, fechou em
+bullish marubozu +10,56%. Moeda com ordem daquele candle é pulada; filtros de mercado só com candles fechados.
 **Seta do sinal no favorito B (v1.180.0):** clicar numa moeda do favorito Binance desenha a seta amarela
 no candle 4h de cada Explosão automática, com ou sem entrada — `GET /services/bullish-breakout/signals?symbol=`
 junta as ordens do automático (`manual_oco_orders`, desfecho pelo status/erro: sem saldo, padrão de baixa…)

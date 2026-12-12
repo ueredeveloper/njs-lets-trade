@@ -61,3 +61,20 @@ describe('exitLevels — alvo/stop sobre o preço comprado, stop na metade do ca
     expect(o).toMatchObject({ minVolumeRatio: 0, minVolume24h: 0 });
   });
 });
+
+describe('postCloseWindow — varredura até 5 min depois do fechamento (caso CITYUSDT 12/12)', () => {
+  const { postCloseWindow, POST_CLOSE_WINDOW_MS } = require('../bot/breakout-auto/bullishBreakoutAuto');
+  const H4 = 4 * 3600_000;
+  const close = Date.UTC(2026, 11, 12, 12, 0, 0); // 09:00 BRT
+
+  test('30s depois do fechamento → janela aberta no candle que acabou de fechar', () => {
+    expect(postCloseWindow(close + 30_000, H4)).toEqual({ openTime: close - H4, closeAt: close, open: true });
+  });
+
+  test('janela de 5 min: aberta no limite, fechada depois', () => {
+    expect(POST_CLOSE_WINDOW_MS).toBe(5 * 60_000);
+    expect(postCloseWindow(close + POST_CLOSE_WINDOW_MS, H4).open).toBe(true);
+    expect(postCloseWindow(close + POST_CLOSE_WINDOW_MS + 1, H4).open).toBe(false);
+    expect(postCloseWindow(close - 1, H4).open).toBe(false);
+  });
+});
