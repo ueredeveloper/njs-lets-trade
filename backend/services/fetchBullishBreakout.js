@@ -7,6 +7,7 @@ const { getBullishBreakouts, findBreakoutSignals, normalizeOptions } = require('
 const { CONFIG: AUTO_CONFIG, SOURCE: AUTO_SOURCE, buildConfig: buildAutoConfig } = require('../bot/breakout-auto/bullishBreakoutAuto');
 const { loadPriceActionConfig } = require('../bot/breakout-auto/priceActionConfig');
 const { checkMarketRegime } = require('../bot/breakout-auto/marketRegime');
+const { entryStatuses } = require('../market/entryStatus');
 const { sbReq } = require('../bot/shared/supabaseRest');
 const { bullishClosePattern, intervalMs } = require('../bot/shared/candleCloseCondition');
 
@@ -171,6 +172,31 @@ router.get('/bullish-breakout/signals', async (req, res) => {
     res.json({ symbol, interval: opts.interval, signals, ordersError: ordersRes.error?.message ?? null });
   } catch (err) {
     console.error('[bullish-breakout/signals]', symbol, err.message);
+    res.status(502).json({ error: err.message });
+  }
+});
+
+// GET /services/bullish-breakout/entry-status?symbols=OGUSDT,WLFIUSDT (até 100)
+// Barra de status do favorito B: critérios de entrada do bot atendidos / não atendidos no último
+// sinal de cada moeda (ver market/entryStatus.js). `{ statuses: { SYMBOL: {...} }, at }`.
+router.get('/bullish-breakout/entry-status', async (req, res) => {
+  const symbols = [...new Set(String(req.query.symbols ?? '').toUpperCase().split(',').map((s) => s.trim()))]
+    .filter((s) => /^[A-Z0-9]{2,30}$/.test(s)).slice(0, 100);
+  if (!symbols.length) return res.status(400).json({ error: 'symbols obrigatório' });
+  try {
+    const [pa, { data, error }] = await Promise.all([
+      loadPriceActionConfig(sbReq, process.env.SUPABASE_DEFAULT_USER_ID),
+      supabase.from('manual_oco_orders')
+        .select('id, symbol, status, error, entry_kind, close_condition, fill')
+        .in('symbol', symbols).eq('close_condition->>source', AUTO_SOURCE)
+        .order('id', { ascending: false }).limit(1000),
+    ]);
+    if (error) throw new Error(error.message);
+    const lastBySymbol = new Map();
+    for (const o of data ?? []) if (!lastBySymbol.has(o.symbol)) lastBySymbol.set(o.symbol, o);
+    res.json({ at: Date.now(), statuses: await entryStatuses(symbols, lastBySymbol, buildAutoConfig(pa)) });
+  } catch (err) {
+    console.error('[bullish-breakout/entry-status]', err.message);
     res.status(502).json({ error: err.message });
   }
 });

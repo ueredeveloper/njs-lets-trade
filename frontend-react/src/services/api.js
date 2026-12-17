@@ -1921,6 +1921,19 @@ export async function fetchBullishBreakoutSignals(symbol) {
   return res.json();
 }
 
+/** Critérios de entrada do bot Price action atendidos/não atendidos no último sinal de cada moeda —
+ *  barra de status do favorito B. `{ SYMBOL: { state, met, total, criteria, order… } }`, ver
+ *  backend/market/entryStatus.js. A rota aceita até 100 moedas por chamada. */
+export async function fetchEntryStatuses(symbols) {
+  const out = {};
+  for (let i = 0; i < symbols.length; i += 100) {
+    const res = await fetch(`/services/bullish-breakout/entry-status?symbols=${symbols.slice(i, i + 100).join(',')}`);
+    if (!res.ok) throw new Error(`bullish-breakout/entry-status falhou: HTTP ${res.status}`);
+    Object.assign(out, (await res.json()).statuses);
+  }
+  return out;
+}
+
 /** Proximidade do sinal de cada moeda do favorito RSI (intervalo/limiar do próprio bot) — ver
  *  backend/services/fetchRsiMomentumSignalProximity.js. */
 export async function fetchRsiMomentumSignalProximity({ fresh = false } = {}) {

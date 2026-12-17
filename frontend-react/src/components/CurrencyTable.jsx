@@ -58,6 +58,9 @@ import ActiveFavSortSelect from './ActiveFavSortSelect';
 import MissedSignalsPeriodSelect from './MissedSignalsPeriodSelect';
 import RsiMomFavSortSelect from './RsiMomFavSortSelect';
 import BinanceFavSortSelect from './BinanceFavSortSelect';
+import EntryStatusBar from './EntryStatusBar';
+import { useEntryStatuses } from '../hooks/useEntryStatuses';
+import { BULLISH_PATTERN_PT, breakoutOutcomeLabel } from '../utils/breakoutStatus';
 import { loadBinanceFavSort, sortBinanceFavorites } from '../utils/binanceFavoritesSort';
 import { loadRsiMomFavSort, compareSignalProximity } from '../utils/rsiMomFavoritesSort';
 import { loadMissedPeriod, saveMissedPeriod, missedPeriodRange, MISSED_PERIOD_OPTIONS } from '../utils/missedSignalsPeriod';
@@ -149,46 +152,6 @@ function buildMissedSignalMarkers(signals) {
   }
   return out;
 }
-
-/** O que aconteceu com o sinal da Explosão automática (status/erro da ordem manual_oco_orders). */
-function breakoutOutcomeLabel(order) {
-  if (!order) return 'sem ordem';
-  const err = String(order.error ?? '');
-  if (/insufficient balance/i.test(err)) return 'sem saldo';
-  if (/not permitted/i.test(err)) return 'moeda não permitida';
-  if (/padrão de baixa/.test(err)) return 'fechou em padrão de baixa';
-  if (/não se confirmou/.test(err)) return 'explosão não confirmou';
-  if (/filtro de mercado barrou: (.+)$/.test(err)) return `filtro: ${err.match(/filtro de mercado barrou: (.+)$/)[1]}`;
-  if (/não encontrado/.test(err)) return 'bot ficou fora';
-  if (/expirou/.test(err)) return `entrada −${order.discountPct ?? 5}% expirou`;
-  if ((order.status === 'NEW' || order.status === 'OPEN') && order.entryKind === 'limit') {
-    return `aguardando −${order.discountPct ?? 5}%`;
-  }
-  switch (order.status) {
-    case 'CLOSED_TARGET': return 'comprou · alvo';
-    case 'CLOSED_STOP': return 'comprou · stop';
-    case 'SOLD': return 'comprou · vendida';
-    case 'BRACKETED': case 'FILLED': case 'SELLING': case 'OCO_FAILED': return 'comprou';
-    case 'NEW': case 'OPEN': return 'aguardando fechamento';
-    case 'CANCELLED': case 'CANCEL_REQUESTED': return 'cancelada';
-    case 'CLOSED': return 'não entrou';
-    case 'FAILED': return 'entrada falhou';
-    default: return order.status;
-  }
-}
-
-/** Seta amarela ('signal') no candle 4h de cada Explosão de Alta automática da moeda, entrando ou
- *  não — o texto diz o desfecho (comprou, sem saldo, padrão de baixa...). */
-/** Nomes em PT dos padrões de alta (backend/bot/shared/candleCloseCondition.js#bullishClosePattern). */
-const BULLISH_PATTERN_PT = {
-  hammer: 'Martelo',
-  'bullish engulfing': 'Engolfo de alta',
-  'piercing line': 'Linha de perfuração',
-  'morning star': 'Estrela da manhã',
-  'tweezer bottom': 'Fundo pinça',
-  'bullish marubozu': 'Marubozu de alta',
-  'three white soldiers': 'Três soldados',
-};
 
 /** Seta amarela ('signal') no candle 4h de cada Explosão de Alta automática da moeda, entrando ou
  *  não — o texto diz o desfecho (comprou, sem saldo, padrão de baixa...) e o padrão de alta do
@@ -558,6 +521,8 @@ export default function CurrencyTable({ activeFilter, onSelectFilter, onSelectCu
     const id = setInterval(load, 60_000);
     return () => { cancelled = true; clearInterval(id); };
   }, [isBinanceFavView, binFavSort]);
+  // Barra de status (critérios de entrada do bot Price action) — só com a lista B aberta.
+  const entryStatuses = useEntryStatuses(isBinanceFavView ? [...binanceFavorites] : []);
   const [rmFavSort, setRmFavSort] = useState(() => loadRsiMomFavSort());
   const [rmProximity, setRmProximity] = useState(null); // Map symbol → linha da API
   const showRmSignalCol = isRsiMomFavView && rmFavSort === 'signal';
@@ -2398,6 +2363,7 @@ export default function CurrencyTable({ activeFilter, onSelectFilter, onSelectCu
                       ) : (
                         <span>{base}<span className="opacity-40 font-normal text-[8px]">/{quote}</span></span>
                       )}
+                      {isBinanceFavView && <EntryStatusBar status={entryStatuses[item.symbol]} />}
                       {isLotRow ? (
                         <span className="flex items-center gap-1 text-[9px] font-normal" style={{ color: ACTIVE_COLOR }}>
                           <span>

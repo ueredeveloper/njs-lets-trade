@@ -259,8 +259,10 @@ async function createOrders(list, meta, CONFIG, log, { postClose }) {
         ...(CONFIG.entry && { entryDiscount: CONFIG.entry }),
         detected: {
           bodyPct: b.bodyPct, volumeRatio: b.volumeRatio, closePos: b.closePos, breakoutPct: b.breakoutPct,
+          risePct: b.risePct, volume24h: b.volume24h ?? null,
+          candle: { open: b.open, high: b.high, low: b.low, close: b.close },
           regime: rg.details,
-          ...(postClose && { postClose: true, bullishPattern: b.bullishPattern, risePct: b.risePct }),
+          ...(postClose && { postClose: true, bullishPattern: b.bullishPattern }),
         },
       },
     }) ?? [];

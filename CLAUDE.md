@@ -502,6 +502,16 @@ fechamento de cada candle 4h (tenta de novo até 5 min) olhando o candle FECHADO
 (`closedOnly` + `candlePatterns`) e cria a ordem `candle_close` que faltou (`detected.postClose`) — o watcher compra no
 próximo passe. Caso CITYUSDT 12/12 05:00 BRT: corpo ≥ 5% só por poucos minutos, nenhuma varredura pegou, fechou em
 bullish marubozu +10,56%. Moeda com ordem daquele candle é pulada; filtros de mercado só com candles fechados.
+**Barra de status do favorito B (v1.206.0):** um segmento por critério de entrada LIGADO, acesos conforme a quantidade
+atendida (laranja → amarelo → verde; entrou = toda verde); mouse em cima lista cada critério com o valor e o motivo.
+Na linha da tabela e no cabeçalho do gráfico (`EntryStatusBar.jsx`, `utils/breakoutStatus.js`, `useEntryStatuses`, 60s) —
+`GET /services/bullish-breakout/entry-status?symbols=` (`backend/market/entryStatus.js`): vale o último sinal automático da
+moeda; candle aberto ou favorita sem sinal = prévia ao vivo; ordem antiga = recalculada nos candles da época
+(`recorded: false`). O watcher agora grava TUDO em `close_condition.closeCheck`, inclusive quando recusa
+(`recordCloseCheck`, best-effort, não muda a decisão): `criteria` `[{ key, ok, value, need }]`
+(`breakout-auto/entryCriteria.js`), candle OHLCV, `risePct`, `closePos`, `volumeRatio`, `breakoutPct`, padrão de alta/baixa e
+todos os filtros de mercado ligados (`marketRegime.js` → `checks`, não só o 1º que barrou). NÃO gravado: moeda barrada ainda
+na varredura (filtro de mercado / máx. de ordens) — essa só aparece no log do bot.
 **Seta do sinal no favorito B (v1.180.0):** clicar numa moeda do favorito Binance desenha a seta amarela
 no candle 4h de cada Explosão automática, com ou sem entrada — `GET /services/bullish-breakout/signals?symbol=`
 junta as ordens do automático (`manual_oco_orders`, desfecho pelo status/erro: sem saldo, padrão de baixa…)

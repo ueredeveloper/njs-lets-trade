@@ -10,6 +10,8 @@ import { getEntriesForSymbol } from '../constants/strategyPresets';
 import CandlestickChartLW from './CandlestickChartLW';
 import ChartOcoTool from './ChartOcoTool';
 import ManualOcoOrdersPanel from './ManualOcoOrdersPanel';
+import EntryStatusBar from './EntryStatusBar';
+import { useEntryStatuses } from '../hooks/useEntryStatuses';
 import { listManualOcoOrders } from '../services/api';
 import { isManualOcoActive, manualOcoLevels, withMinStop, MANUAL_OCO_MIN_STOP_PCT } from '../utils/manualOco';
 import { simulatePriceActionBox, PRICE_ACTION_DEFAULTS } from '../utils/priceActionBoxSim';
@@ -3157,7 +3159,7 @@ export default function CandlestickChart() {
     multitradeChartFocus, tradePurchases, allTrades, chartInterval: savedInterval, setChartInterval,
     chartPanelButtons, uiPrefs, setMaBandsDefaults,
     setVwapDefaults, setVwapSlopeHighlightDefault, setActiveIndicatorsPreference,
-    multitradeFavorites, fiveMTradeFavorites, activeTrades, requestStatsPanel } = useCurrency();
+    multitradeFavorites, fiveMTradeFavorites, activeTrades, requestStatsPanel, binanceFavorites } = useCurrency();
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const chartRef = useRef(null);
@@ -3457,6 +3459,9 @@ export default function CandlestickChart() {
   // Tabela ausente (migração não rodada) = lista vazia silenciosa.
   const [manualOcoOrders, setManualOcoOrders] = useState([]);
   const ocoSymbol = selectedChart?.symbol;
+  // Moeda do favorito B: barra com os critérios de entrada do bot Price action no último sinal.
+  const entryStatusSymbol = ocoSymbol && selectedChart.source !== 'gate' && binanceFavorites.has(ocoSymbol) ? ocoSymbol : null;
+  const entryStatuses = useEntryStatuses(entryStatusSymbol ? [entryStatusSymbol] : []);
   const reloadManualOcoOrders = useCallback(async () => {
     if (!ocoSymbol) return;
     try {
@@ -7585,6 +7590,11 @@ export default function CandlestickChart() {
           </button>
           {loadingInterval && (
             <div className="w-3 h-3 border border-p4 border-t-transparent rounded-full animate-spin ml-1 shrink-0" />
+          )}
+          {entryStatusSymbol && (
+            <span className="ml-auto shrink-0">
+              <EntryStatusBar status={entryStatuses[entryStatusSymbol]} size="chart" />
+            </span>
           )}
         </div>
 

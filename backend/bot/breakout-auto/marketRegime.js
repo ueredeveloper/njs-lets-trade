@@ -70,46 +70,61 @@ const closedUntil = (cs, iv, t) => cs.filter((c) => c.openTime + iv <= t);
 
 /**
  * Avaliação PURA dos filtros de candle (sem o ranking). `series` = { btc4h, btc1d, coin4h, coin1d }.
- * @returns {{ ok: boolean, reason?: string, details: object }}
+ * Todos os filtros ligados são avaliados (`checks`, um item por filtro — ok null = sem dado); o
+ * `reason` é o do PRIMEIRO que barrou.
+ * @returns {{ ok: boolean, reason?: string, details: object, checks: Array<{key, ok, value}> }}
  */
 function evaluateRegime(series, closeMs, cfg = DEFAULT_REGIME, { liveCandle = false } = {}) {
   const details = {};
-  const fail = (reason) => ({ ok: false, reason, details });
+  const checks = [];
+  let reason = null;
+  const check = (key, ok, value, why) => {
+    checks.push({ key, ok, value });
+    if (ok !== true && !reason) reason = why;
+  };
 
   if (cfg.btcEma50_4h) {
     const b = closedUntil(norm(series.btc4h), H4, closeMs);
     const e = ema(b.map((c) => c.close), 50);
     const i = b.length - 1;
-    if (i < 0 || e[i] == null) return fail('sem dado do BTC 4h');
-    details.btcVsEma50Pct = +((b[i].close / e[i] - 1) * 100).toFixed(2);
-    if (!(b[i].close > e[i])) return fail('BTC 4h abaixo da EMA50');
+    if (i < 0 || e[i] == null) check('btcEma50_4h', null, null, 'sem dado do BTC 4h');
+    else {
+      details.btcVsEma50Pct = +((b[i].close / e[i] - 1) * 100).toFixed(2);
+      check('btcEma50_4h', b[i].close > e[i], details.btcVsEma50Pct, 'BTC 4h abaixo da EMA50');
+    }
   }
   if (cfg.btcEma20_1dRising) {
     const b = closedUntil(norm(series.btc1d), D1, closeMs);
     const e = ema(b.map((c) => c.close), 20);
     const j = b.length - 1;
-    if (j < 5 || e[j] == null || e[j - 5] == null) return fail('sem dado do BTC 1d');
-    details.btcEma20_1dSlopePct = +((e[j] / e[j - 5] - 1) * 100).toFixed(2);
-    if (!(e[j] > e[j - 5])) return fail('período de baixa (EMA20 1d do BTC caindo)');
+    if (j < 5 || e[j] == null || e[j - 5] == null) check('btcEma20_1dRising', null, null, 'sem dado do BTC 1d');
+    else {
+      details.btcEma20_1dSlopePct = +((e[j] / e[j - 5] - 1) * 100).toFixed(2);
+      check('btcEma20_1dRising', e[j] > e[j - 5], details.btcEma20_1dSlopePct, 'período de baixa (EMA20 1d do BTC caindo)');
+    }
   }
   if (cfg.coinEma20_1d) {
     const d = closedUntil(norm(series.coin1d), D1, closeMs);
     const e = ema(d.map((c) => c.close), 20);
     const j = d.length - 1;
-    if (j < 0 || e[j] == null) return fail('sem dado diário da moeda');
-    details.coinVsEma20_1dPct = +((d[j].close / e[j] - 1) * 100).toFixed(2);
-    if (!(d[j].close > e[j])) return fail('moeda abaixo da EMA20 1d');
+    if (j < 0 || e[j] == null) check('coinEma20_1d', null, null, 'sem dado diário da moeda');
+    else {
+      details.coinVsEma20_1dPct = +((d[j].close / e[j] - 1) * 100).toFixed(2);
+      check('coinEma20_1d', d[j].close > e[j], details.coinVsEma20_1dPct, 'moeda abaixo da EMA20 1d');
+    }
   }
   if (cfg.coinMacd4h) {
     const all = norm(series.coin4h);
     const c = liveCandle ? all.filter((x) => x.openTime <= closeMs) : closedUntil(all, H4, closeMs);
     const h = macdHist(c.map((x) => x.close));
     const i = c.length - 1;
-    if (i < 0 || h[i] == null) return fail('sem dado 4h da moeda');
-    details.coinMacdHist4h = h[i];
-    if (!(h[i] > 0)) return fail('MACD 4h da moeda ≤ 0');
+    if (i < 0 || h[i] == null) check('coinMacd4h', null, null, 'sem dado 4h da moeda');
+    else {
+      details.coinMacdHist4h = h[i];
+      check('coinMacd4h', h[i] > 0, h[i], 'MACD 4h da moeda ≤ 0');
+    }
   }
-  return { ok: true, details };
+  return reason ? { ok: false, reason, details, checks } : { ok: true, details, checks };
 }
 
 const isUntradable = (sym) => getSymbolCategories(sym).some((c) => c === 'stablecoins' || c === 'tokenizedStocks');
@@ -151,7 +166,7 @@ async function btcSeries() {
  * `liveCandle` (varredura): o MACD 4h da moeda conta o candle EM FORMAÇÃO com o preço atual. Só com
  * fechados ele ignorava a própria explosão e descartava a moeda que virava positiva nela (caso
  * MUBARAKUSDT 06/12 05:00 BRT). No fechamento (watcher) não se usa: vale só candle fechado.
- * @returns {Promise<{ ok: boolean, reason?: string, details: object }>}
+ * @returns {Promise<{ ok: boolean, reason?: string, details: object, checks: Array }>}
  */
 async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME, { liveCandle = false } = {}) {
   const c = { ...DEFAULT_REGIME, ...cfg };
@@ -162,17 +177,25 @@ async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME, { liveCa
       c.coinEma20_1d ? fetchKlines(symbol, '1d', 40) : null,
     ]);
     const r = evaluateRegime({ ...btc, coin4h, coin1d }, closeMs, c, { liveCandle });
-    if (!r.ok) return r;
     if (c.topGainers > 0) {
-      const rank = await topGainerRank(symbol, c.minVolume24h);
+      let rank;
+      try {
+        rank = await topGainerRank(symbol, c.minVolume24h);
+      } catch (err) {
+        if (r.ok) throw err; // já barrada por outro filtro: o ranking era só pro registro
+        r.checks.push({ key: 'topGainers', ok: null, value: null, need: c.topGainers });
+        return r;
+      }
+      const inTop = rank != null && rank <= c.topGainers;
       r.details.gainerRank = rank;
-      if (rank == null || rank > c.topGainers) {
-        return { ok: false, reason: `fora das ${c.topGainers} maiores altas 24h${rank ? ` (#${rank})` : ''}`, details: r.details };
+      r.checks.push({ key: 'topGainers', ok: inTop, value: rank, need: c.topGainers });
+      if (r.ok && !inTop) {
+        return { ...r, ok: false, reason: `fora das ${c.topGainers} maiores altas 24h${rank ? ` (#${rank})` : ''}` };
       }
     }
     return r;
   } catch (err) {
-    return { ok: false, reason: `filtro de mercado indisponível (${err.message})`, details: {} };
+    return { ok: false, reason: `filtro de mercado indisponível (${err.message})`, details: {}, checks: [] };
   }
 }
 

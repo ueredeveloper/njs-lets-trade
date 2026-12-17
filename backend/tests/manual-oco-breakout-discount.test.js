@@ -162,7 +162,7 @@ describe('Explosão automática: corpo abaixo de 5% mas candle de alta (v1.187.0
     expect(adapter.marketBuy).toHaveBeenCalledWith(25);
     // grava qual regra autorizou (seta do gráfico mostra "entrou por Marubozu de alta")
     const patch = sbReq.mock.calls.find(([m, , b]) => m === 'PATCH' && b?.close_condition?.closeCheck)[2];
-    expect(patch.close_condition.closeCheck).toEqual({ authorizedBy: 'pattern', bullishPattern: 'bullish marubozu', bodyPct: 3 });
+    expect(patch.close_condition.closeCheck).toMatchObject({ authorizedBy: 'pattern', bullishPattern: 'bullish marubozu', bodyPct: 3 });
     Date.now.mockRestore();
   });
 

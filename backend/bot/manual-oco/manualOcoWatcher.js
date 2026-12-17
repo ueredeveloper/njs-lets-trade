@@ -51,6 +51,7 @@ const fetchKlines = require('../../binance/fetchKlines');
 const { evaluateBullishBreakout } = require('../../market/bullishBreakoutScanner');
 const { exitLevels } = require('../breakout-auto/bullishBreakoutAuto');
 const { checkMarketRegime } = require('../breakout-auto/marketRegime');
+const { candleMetrics, buildEntryCriteria, closeCheckRecord } = require('../breakout-auto/entryCriteria');
 const { applyMinStop } = require('../shared/manualOcoStop');
 const { binanceLowestOcoStop } = require('../../binance/ocoClient');
 const { sendWhatsApp } = require('../whatsapp');
@@ -186,6 +187,48 @@ const unknownKindWarned = new Set();
 // Folga depois do fechamento antes de ler o candle — a corretora leva alguns segundos pra fechá-lo.
 const CANDLE_CLOSE_GRACE_MS = 5_000;
 
+// Nas recusas pelo candle os filtros de mercado são avaliados só pro REGISTRO — não podem segurar
+// a fila (outra moeda pode estar comprando neste mesmo fechamento).
+const RECORD_TIMEOUT_MS = 5_000;
+
+/**
+ * closeCheck completo da Explosão automática (medidas do candle + todos os critérios, atendidos ou
+ * não) — barra de status do favorito B e estudo. Só registro: best-effort, qualquer falha devolve o
+ * `base` e a decisão de comprar não muda. `rg` = checkMarketRegime já feito (undefined = avalia aqui).
+ */
+async function recordCloseCheck(row, candle, base, { history = null, rg } = {}) {
+  const cc = row.close_condition;
+  if (!cc.confirmBreakout) return base;
+  try {
+    const withTimeout = (p) => {
+      let timer;
+      return Promise.race([p, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), RECORD_TIMEOUT_MS); })])
+        .finally(() => clearTimeout(timer));
+    };
+    const lookback = cc.confirmBreakout.lookback ?? 20;
+    const hist = history ?? (await withTimeout(fetchKlines(row.symbol, cc.interval, lookback + 6)))
+      .filter((k) => Number(k.openTime) <= cc.candleOpenTime);
+    // Último = o candle fechado que a decisão usou (os anteriores dão volume/máxima/padrões).
+    const before = hist.filter((k) => Number(k.openTime) < cc.candleOpenTime);
+    const own = hist.find((k) => Number(k.openTime) === cc.candleOpenTime);
+    const series = [...(before.length ? before : candle.prev ?? []),
+      { openTime: cc.candleOpenTime, open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: own?.volume }];
+    const regime = rg === undefined && cc.regime
+      ? await withTimeout(checkMarketRegime(row.symbol, cc.closeAt, cc.regime)).catch(() => null)
+      : rg;
+    const m = candleMetrics(series, { lookback, bullishPatterns: cc.bullishPatterns ?? null });
+    const criteria = buildEntryCriteria(m,
+      { ...cc.confirmBreakout, maxBodyPct: cc.confirmBreakout.maxBodyPct ?? PA_DEFAULTS.maxBodyPct },
+      { alerted: true, alertPct: cc.detected?.bodyPct, firstOfMove: true, regimeChecks: regime?.checks });
+    return {
+      ...closeCheckRecord(m, criteria), ...base,
+      ...(regime && { regime: { ok: regime.ok, reason: regime.reason ?? null, ...regime.details } }),
+    };
+  } catch {
+    return base;
+  }
+}
+
 async function processCandleClose(row, adapter, log) {
   const tag = `${row.symbol} #${row.id}`;
   const cc = row.close_condition;
@@ -211,7 +254,11 @@ async function processCandleClose(row, adapter, log) {
   const pattern = bearishClosePattern(candle, candle.prev);
   if (pattern) {
     const why = `${closeTxt} formando ${pattern} (padrão de baixa)`;
-    if (!await patchIf(row, { status: 'CLOSED', error: why })) return;
+    const closeCheck = cc.confirmBreakout ? await recordCloseCheck(row, candle, {
+      authorizedBy: null, bullishPattern: null, bearishPattern: pattern,
+      bodyPct: Math.round(((candle.close - candle.open) / candle.open) * 10_000) / 100,
+    }) : null;
+    if (!await patchIf(row, { status: 'CLOSED', error: why, ...(closeCheck && { close_condition: { ...cc, closeCheck } }) })) return;
     log(`⏹️  [OCO manual] ${tag}: ${why} — não comprou`);
     notify(`⏹️ OCO manual ${row.symbol}: ${why} — NÃO comprou (a alta não se manteve).`, log);
     return;
@@ -223,9 +270,10 @@ async function processCandleClose(row, adapter, log) {
   // Registro do fechamento (só Explosão automática): qual regra autorizou e o padrão de alta do
   // candle — a seta do gráfico (GET /bullish-breakout/signals) mostra "entrou por martelo" etc.
   let closeCheck = null;
+  let history = null;
   if (cc.confirmBreakout) {
     const opts = { ...cc.confirmBreakout, interval: cc.interval, closedOnly: false };
-    const history = (await fetchKlines(row.symbol, cc.interval, opts.lookback + 6))
+    history = (await fetchKlines(row.symbol, cc.interval, opts.lookback + 6))
       .filter((k) => Number(k.openTime) <= cc.candleOpenTime);
     const isCandle = Number(history[history.length - 1]?.openTime) === cc.candleOpenTime;
     // v1.204.0: no fechamento só o PADRÃO DE ALTA autoriza (martelo, engolfo, estrela da manhã…). O
@@ -246,6 +294,7 @@ async function processCandleClose(row, adapter, log) {
     if (!authorizedBy) {
       const why = `${closeTxt} (corpo ${bodyPct >= 0 ? '+' : ''}${bodyPct.toFixed(2)}%${bullish ? `, ${bullish}` : ''}) — ${
         tooBig ? `subiu demais (máximo ${maxBody}%)` : bullish ? 'a explosão não se confirmou no fechamento' : 'sem padrão de alta no fechamento'}`;
+      closeCheck = await recordCloseCheck(row, candle, closeCheck, { history });
       if (!await patchIf(row, { status: 'CLOSED', error: why, close_condition: { ...cc, closeCheck } })) return;
       log(`⏹️  [OCO manual] ${tag}: ${why} — não comprou`);
       notify(`⏹️ Explosão de Alta ${row.symbol}: ${why} — NÃO comprou.`, log);
@@ -256,8 +305,10 @@ async function processCandleClose(row, adapter, log) {
   // Filtros de mercado (v1.191.0, close_condition.regime — Configurações → Price action): BTC 4h >
   // EMA50, moeda > EMA20 1d, MACD 4h > 0, EMA20 1d do BTC subindo, top N altas 24h — no FECHAMENTO
   // do candle, só com candles 4h/1d já fechados. Ordens antigas sem `regime` não passam por aqui.
-  if (cc.regime) {
-    const rg = await checkMarketRegime(row.symbol, cc.closeAt, cc.regime);
+  const rg = cc.regime ? await checkMarketRegime(row.symbol, cc.closeAt, cc.regime) : null;
+  // rg já vem pronto (null = sem filtros) → aqui o registro é só conta, sem rede.
+  if (closeCheck) closeCheck = await recordCloseCheck(row, candle, closeCheck, { history, rg });
+  if (rg) {
     closeCheck = { ...(closeCheck ?? {}), regime: { ok: rg.ok, reason: rg.reason ?? null, ...rg.details } };
     if (!rg.ok) {
       const why = `${closeTxt} — filtro de mercado barrou: ${rg.reason}`;
