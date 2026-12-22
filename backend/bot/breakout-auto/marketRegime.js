@@ -13,6 +13,10 @@
  *   btcEma20_1dRising  período de baixa: EMA20 1d do BTC SUBINDO (último 1d fechado > o de 5 dias antes)
  *   topGainers         a moeda está entre as N de maior alta 24h (pares USDT ativos, sem stablecoin /
  *                      ação tokenizada, volume 24h >= minVolume24h) — ranking do MOMENTO da checagem
+ *   coinEma200_4h      (v1.207.0, desligado) a moeda fechou ACIMA da EMA200 4h (candle aberto conta
+ *                      na varredura, igual ao MACD)
+ *   marketBreadth      (v1.207.0, desligado) amplitude do mercado: % dos pares USDT acima da EMA120 4h
+ *                      >= breadthMinPct e, com breadthRising, maior que 7 dias antes (marketBreadth.js)
  *
  * Estudo (caixa Price action, 1000 candles 4h, alvo +15% / stop −30%): 77 moedas, regime + detector
  * de baixa → +5,6%/trade; 20 moedas em maior alta → +6,9%; 40 → +5,0% (com taxa). Ressalva: lista
@@ -22,6 +26,7 @@
  */
 
 const fetchKlines = require('../../binance/fetchKlines');
+const { getBreadthSeries, breadthAt } = require('./marketBreadth');
 const getTickers = require('../../binance/cachedTicker24hr');
 const { getActiveUsdtPairs } = require('../../binance/getActiveUsdtPairs');
 const { getSymbolCategories } = require('../../utils/assetCategories');
@@ -36,6 +41,11 @@ const DEFAULT_REGIME = {
   btcEma20_1dRising: true,
   topGainers: 40,
   minVolume24h: 1_000_000,
+  // v1.207.0 — desligados por padrão (estudo 21/12/2026, ver marketBreadth.js). Ligar no painel.
+  coinEma200_4h: false,
+  marketBreadth: false,
+  breadthMinPct: 40,
+  breadthRising: true,
 };
 
 /** EMA semeada com a SMA dos `period` primeiros (igual ao technicalindicators e ao frontend). */
@@ -124,6 +134,36 @@ function evaluateRegime(series, closeMs, cfg = DEFAULT_REGIME, { liveCandle = fa
       check('coinMacd4h', h[i] > 0, h[i], 'MACD 4h da moeda ≤ 0');
     }
   }
+  if (cfg.coinEma200_4h) {
+    const all = norm(series.coin4h);
+    const c = liveCandle ? all.filter((x) => x.openTime <= closeMs) : closedUntil(all, H4, closeMs);
+    const e = ema(c.map((x) => x.close), 200);
+    const i = c.length - 1;
+    if (i < 0 || e[i] == null) check('coinEma200_4h', null, null, 'sem dado 4h da moeda (EMA200)');
+    else {
+      details.coinVsEma200_4hPct = +((c[i].close / e[i] - 1) * 100).toFixed(2);
+      check('coinEma200_4h', c[i].close > e[i], details.coinVsEma200_4hPct, 'moeda abaixo da EMA200 4h');
+    }
+  }
+  if (cfg.marketBreadth) {
+    const min = Number.isFinite(Number(cfg.breadthMinPct)) ? Number(cfg.breadthMinPct) : DEFAULT_REGIME.breadthMinPct;
+    const rising = cfg.breadthRising !== false;
+    const b = series.breadth ? breadthAt(series.breadth, closeMs) : null;
+    const need = rising ? `${min}+↑` : min;
+    if (!b || (rising && b.prevPct == null)) {
+      checks.push({ key: 'marketBreadth', ok: null, value: b?.pct ?? null, need });
+      if (!reason) reason = 'sem dado da amplitude do mercado';
+    } else {
+      details.breadthPct = b.pct;
+      details.breadthPrevPct = b.prevPct;
+      const ok = b.pct >= min && (!rising || b.pct > b.prevPct);
+      const why = b.pct < min
+        ? `amplitude do mercado ${b.pct.toFixed(0)}% < ${min}%`
+        : `amplitude do mercado caindo (${b.prevPct.toFixed(0)}% → ${b.pct.toFixed(0)}% em 7 dias)`;
+      checks.push({ key: 'marketBreadth', ok, value: b.pct, need });
+      if (!ok && !reason) reason = why;
+    }
+  }
   return reason ? { ok: false, reason, details, checks } : { ok: true, details, checks };
 }
 
@@ -171,12 +211,14 @@ async function btcSeries() {
 async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME, { liveCandle = false } = {}) {
   const c = { ...DEFAULT_REGIME, ...cfg };
   try {
-    const [btc, coin4h, coin1d] = await Promise.all([
+    const [btc, coin4h, coin1d, breadth] = await Promise.all([
       c.btcEma50_4h || c.btcEma20_1dRising ? btcSeries() : {},
-      c.coinMacd4h ? fetchKlines(symbol, '4h', 120) : null,
+      // EMA200 precisa de folga pra convergir (semeada com a SMA dos 200 primeiros).
+      c.coinMacd4h || c.coinEma200_4h ? fetchKlines(symbol, '4h', c.coinEma200_4h ? 400 : 120) : null,
       c.coinEma20_1d ? fetchKlines(symbol, '1d', 40) : null,
+      c.marketBreadth ? getBreadthSeries().then((d) => d.series) : null,
     ]);
-    const r = evaluateRegime({ ...btc, coin4h, coin1d }, closeMs, c, { liveCandle });
+    const r = evaluateRegime({ ...btc, coin4h, coin1d, breadth }, closeMs, c, { liveCandle });
     if (c.topGainers > 0) {
       let rank;
       try {
@@ -207,7 +249,7 @@ async function checkMarketRegime(symbol, closeMs, cfg = DEFAULT_REGIME, { liveCa
  */
 async function marketStateNow({ topGainers = DEFAULT_REGIME.topGainers, minVolume24h = DEFAULT_REGIME.minVolume24h } = {}) {
   const now = Date.now();
-  const only = (k) => ({ btcEma50_4h: false, coinEma20_1d: false, coinMacd4h: false, btcEma20_1dRising: false, [k]: true });
+  const only = (k) => ({ btcEma50_4h: false, coinEma20_1d: false, coinMacd4h: false, btcEma20_1dRising: false, coinEma200_4h: false, marketBreadth: false, [k]: true });
   const btc = await btcSeries();
   const b50 = evaluateRegime(btc, now, only('btcEma50_4h'));
   const b20 = evaluateRegime(btc, now, only('btcEma20_1dRising'));
@@ -219,12 +261,13 @@ async function marketStateNow({ topGainers = DEFAULT_REGIME.topGainers, minVolum
   for (let i = 0; i < top.length; i += 8) {
     const batch = await Promise.all(top.slice(i, i + 8).map(async (t, k) => {
       try {
-        const [coin4h, coin1d] = await Promise.all([fetchKlines(t.symbol, '4h', 120), fetchKlines(t.symbol, '1d', 40)]);
+        const [coin4h, coin1d] = await Promise.all([fetchKlines(t.symbol, '4h', 400), fetchKlines(t.symbol, '1d', 40)]);
         const e = evaluateRegime({ coin1d }, now, only('coinEma20_1d'));
         const m = evaluateRegime({ coin4h }, now, only('coinMacd4h'));
-        return { symbol: t.symbol, rank: i + k + 1, changePct: t.changePct, coinEma20_1d: e.ok, coinMacd4h: m.ok };
+        const e200 = evaluateRegime({ coin4h }, now, only('coinEma200_4h'));
+        return { symbol: t.symbol, rank: i + k + 1, changePct: t.changePct, coinEma20_1d: e.ok, coinMacd4h: m.ok, coinEma200_4h: e200.ok };
       } catch {
-        return { symbol: t.symbol, rank: i + k + 1, changePct: t.changePct, coinEma20_1d: null, coinMacd4h: null };
+        return { symbol: t.symbol, rank: i + k + 1, changePct: t.changePct, coinEma20_1d: null, coinMacd4h: null, coinEma200_4h: null };
       }
     }));
     coins.push(...batch);

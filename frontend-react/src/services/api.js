@@ -1118,7 +1118,11 @@ export async function fetchBullishBreakoutFilter({ interval = '4h', minBodyPct, 
   if (Array.isArray(bullishPatterns)) params.set('bullishPatterns', bullishPatterns.length ? bullishPatterns.join(',') : 'none');
   // Filtros de mercado do bot (marketRegime.js) — só os ligados vão na query.
   if (regime) {
-    for (const k of ['btcEma50_4h', 'coinEma20_1d', 'coinMacd4h', 'btcEma20_1dRising']) if (regime[k]) params.set(k, 'true');
+    for (const k of ['btcEma50_4h', 'coinEma20_1d', 'coinMacd4h', 'btcEma20_1dRising', 'coinEma200_4h', 'marketBreadth']) if (regime[k]) params.set(k, 'true');
+    if (regime.marketBreadth) {
+      params.set('breadthMinPct', String(regime.breadthMinPct ?? 40));
+      params.set('breadthRising', String(regime.breadthRising !== false));
+    }
     if (Number(regime.topGainers) > 0) params.set('topGainers', String(regime.topGainers));
     if (regime.minVolume24h != null) params.set('regimeMinVolume24h', String(regime.minVolume24h));
   }
@@ -1732,6 +1736,16 @@ export async function getPriceActionMarketState({ topGainers = 40, minVolume24h 
     throw new Error(body.error ?? `HTTP ${res.status}`);
   }
   return res.json();
+}
+
+/** Amplitude do mercado AGORA (% dos pares USDT acima da EMA120 4h) — marketBreadth.js. */
+export async function getMarketBreadth() {
+  const res = await fetch('/services/bullish-breakout/market-breadth');
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error ?? `HTTP ${res.status}`);
+  }
+  return res.json(); // { series, now: { pct, prevPct, change, at }, symbols, computedAt, emaPeriod }
 }
 
 export async function getPriceActionConfig() {

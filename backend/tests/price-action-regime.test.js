@@ -237,7 +237,10 @@ test('config: todo campo editável sobrevive ida e volta (painel → banco → p
     minVolumeRatio: 2, minClosePos: 0.6, requireBreakout: true,
     bullishPatterns: ['hammer', 'morning star', 'three white soldiers', 'bullish engulfing', 'piercing line', 'bullish marubozu'],
     targetPct: 18, stopPct: 25,
-    regime: { btcEma50_4h: false, coinEma20_1d: true, coinMacd4h: false, btcEma20_1dRising: true, topGainers: 20, minVolume24h: 2_000_000 },
+    regime: {
+      btcEma50_4h: false, coinEma20_1d: true, coinMacd4h: false, btcEma20_1dRising: true, topGainers: 20, minVolume24h: 2_000_000,
+      coinEma200_4h: true, marketBreadth: true, breadthMinPct: 50, breadthRising: false,
+    },
     onDrop: { mode: 'martingale', dropPct: 12, martingaleUsdt: 40, martingaleStopPct: 18 },
   };
   expect(normalizePriceActionConfig(JSON.parse(JSON.stringify(normalizePriceActionConfig(edited))))).toEqual(edited);

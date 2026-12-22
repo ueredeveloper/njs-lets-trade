@@ -127,6 +127,8 @@ function regimeLabel(rg) {
   if (rg.coinMacd4h) p.push('MACD 4h > 0');
   if (rg.btcEma20_1dRising) p.push('EMA20 1d do BTC subindo');
   if (rg.topGainers > 0) p.push(`top ${rg.topGainers} altas 24h`);
+  if (rg.coinEma200_4h) p.push('moeda > EMA200 4h');
+  if (rg.marketBreadth) p.push(`amplitude ≥ ${rg.breadthMinPct ?? 40}%${rg.breadthRising !== false ? ' e subindo' : ''}`);
   return p.length ? p.join(' · ') : 'sem filtro de mercado';
 }
 

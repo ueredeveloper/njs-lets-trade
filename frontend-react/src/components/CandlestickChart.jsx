@@ -48,6 +48,10 @@ function botToPaParams(pa) {
       coinEma20_1d: !!pa.regime?.coinEma20_1d,
       coinMacd4h: !!pa.regime?.coinMacd4h,
       btcEma20_1dRising: !!pa.regime?.btcEma20_1dRising,
+      coinEma200_4h: !!pa.regime?.coinEma200_4h,
+      marketBreadth: !!pa.regime?.marketBreadth,
+      breadthMinPct: Number(pa.regime?.breadthMinPct ?? BREADTH_MIN_DEFAULT),
+      breadthRising: pa.regime?.breadthRising !== false,
     },
     topGainers: Number(pa.regime?.topGainers ?? 0),
     bearGuard: 'off',
@@ -59,7 +63,7 @@ function botToPaParams(pa) {
 }
 import { patternPt, BULLISH_PATTERN_WHY } from '../utils/candlePatterns';
 import { regimeNeeds, regimeFlags, regimeActive } from '../utils/priceActionRegime';
-import { ALERT_LABEL, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, priceActionRuleSteps, BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
+import { ALERT_LABEL, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, priceActionRuleSteps, BULLISH_PATTERN_FIELDS, REGIME_FIELDS, BREADTH_MIN_OPTIONS, BREADTH_MIN_DEFAULT } from '../constants/priceActionFields';
 import { buildOcoSuggester } from '../utils/ocoSuggest';
 import convertOpenTime from '../utils/convertOpenTime';
 import Tooltip from './Tooltip';
@@ -5947,16 +5951,20 @@ export default function CandlestickChart() {
     if (paRegimeReady) return undefined;
     const fromMs = paRegimeFromMs;
     let cancelled = false;
-    const get = (symbol, interval, extra = '') => fetch(
-      `/services/candles/?symbol=${symbol}&interval=${interval}&fromMs=${paRegimeFromMs}&toMs=${Date.now()}&pad=120${extra}`,
+    const get = (symbol, interval, extra = '', pad = 120) => fetch(
+      `/services/candles/?symbol=${symbol}&interval=${interval}&fromMs=${paRegimeFromMs}&toMs=${Date.now()}&pad=${pad}${extra}`,
     ).then((r) => r.json()).then((d) => (Array.isArray(d) ? d : [])).catch(() => []);
+    // Amplitude do mercado (v1.207.0): série 4h do backend (marketBreadth.js) desde o início da caixa.
+    const getBreadth = () => fetch(`/services/bullish-breakout/market-breadth?fromMs=${paRegimeFromMs}`)
+      .then((r) => r.json()).then((d) => (Array.isArray(d?.series) ? d.series : [])).catch(() => []);
     Promise.all([
       need.btc4h ? get('BTCUSDT', '4h') : null,
-      need.coin4h ? get(sym, '4h', src) : null,
+      need.coin4h ? get(sym, '4h', src, need.coin4hPad) : null,
       need.coin1d ? get(sym, '1d', src) : null,
       need.btc1d ? get('BTCUSDT', '1d') : null,
-    ]).then(([btc4h, coin4h, coin1d, btc1d]) => {
-      if (!cancelled) setPaRegimeCtx({ key, fromMs, data: { btc4h, coin4h, coin1d, btc1d } });
+      need.breadth ? getBreadth() : null,
+    ]).then(([btc4h, coin4h, coin1d, btc1d, breadth]) => {
+      if (!cancelled) setPaRegimeCtx({ key, fromMs, data: { btc4h, coin4h, coin1d, btc1d, breadth } });
     });
     return () => { cancelled = true; };
   }, [analysisBoxKind, paRegime, paBearGuard, paFilterOn, paRegimeFromMs, selectedChart?.symbol, selectedChart?.source, paRegimeKey, paRegimeReady]);
@@ -7286,6 +7294,23 @@ export default function CandlestickChart() {
                 onClick={() => setPaParams((p) => ({ ...p, regime: { ...regimeFlags(p.regime, p.bearGuard), [f.key]: !paFlags[f.key] }, bearGuard: 'off' }))}
               >{f.label}</button>
             ))}
+            {paFlags.marketBreadth && (
+              <>
+                <select
+                  className="text-[9px] rounded px-0.5 border border-sky-500 bg-slate-900 text-sky-300"
+                  title="Amplitude mínima: % dos pares USDT acima da EMA120 4h no fechamento do sinal (só pares listados hoje)"
+                  value={paFlags.breadthMinPct}
+                  onChange={(e) => setPaParams((p) => ({ ...p, regime: { ...regimeFlags(p.regime, p.bearGuard), breadthMinPct: Number(e.target.value) }, bearGuard: 'off' }))}
+                >
+                  {[...new Set([...BREADTH_MIN_OPTIONS, paFlags.breadthMinPct])].sort((a, b) => a - b)
+                    .map((v) => <option key={v} value={v}>amplitude ≥ {v}%</option>)}
+                </select>
+                <button type="button" title="Também exige a amplitude maior que a de 7 dias antes"
+                  className={`text-[9px] rounded px-1 border ${paFlags.breadthRising ? 'border-sky-500 text-sky-300' : 'border-slate-600 text-slate-500'}`}
+                  onClick={() => setPaParams((p) => ({ ...p, regime: { ...regimeFlags(p.regime, p.bearGuard), breadthRising: !paFlags.breadthRising }, bearGuard: 'off' }))}
+                >subindo em 7d</button>
+              </>
+            )}
             <BoxSegmented
               value={paParams.stopMode === 'candleMid' ? 'mid' : 'pct'}
               onChange={(v) => setPaParams((p) => ({ ...p, stopMode: v === 'mid' ? 'candleMid' : 'pct' }))}

@@ -15,7 +15,8 @@ const { bullishClosePattern, intervalMs } = require('../bot/shared/candleCloseCo
 //   &lookback=20&withinCandles=1&requireBreakout=true&closedOnly=false&minVolume24h=1000000
 // Todos opcionais (padrões em bullishBreakoutScanner.js#DEFAULTS). Devolve { name, list, meta }.
 //   Filtros de mercado do bot (marketRegime.js), opcionais: btcEma50_4h, coinEma20_1d, coinMacd4h,
-//   btcEma20_1dRising (=true), topGainers (N, 0 = off), regimeMinVolume24h. Conferidos SÓ nas moedas que
+//   btcEma20_1dRising (=true), topGainers (N, 0 = off), regimeMinVolume24h, coinEma200_4h (=true),
+//   marketBreadth (=true) + breadthMinPct (40) + breadthRising (true). Conferidos SÓ nas moedas que
 //   explodiram, no estado de agora (candle aberto) ou no fechamento do candle (fechado) — igual ao bot.
 router.get('/bullish-breakout', async (req, res) => {
   try {
@@ -29,9 +30,13 @@ router.get('/bullish-breakout', async (req, res) => {
       btcEma20_1dRising: flag('btcEma20_1dRising'),
       topGainers: Math.max(0, Math.trunc(Number(q.topGainers) || 0)),
       minVolume24h: Number.isFinite(Number(q.regimeMinVolume24h)) && q.regimeMinVolume24h !== '' && q.regimeMinVolume24h != null ? Math.max(0, Number(q.regimeMinVolume24h)) : 1_000_000,
+      coinEma200_4h: flag('coinEma200_4h'),
+      marketBreadth: flag('marketBreadth'),
+      breadthMinPct: Number.isFinite(Number(q.breadthMinPct)) && q.breadthMinPct !== '' && q.breadthMinPct != null ? Math.min(100, Math.max(0, Number(q.breadthMinPct))) : 40,
+      breadthRising: q.breadthRising !== 'false' && q.breadthRising !== '0',
     };
     const anyRegime = regime.btcEma50_4h || regime.coinEma20_1d || regime.coinMacd4h
-      || regime.btcEma20_1dRising || regime.topGainers > 0;
+      || regime.btcEma20_1dRising || regime.topGainers > 0 || regime.coinEma200_4h || regime.marketBreadth;
     if (!anyRegime || !result.list.length) return res.json(result);
 
     const ivMs = intervalMs(result.meta.options.interval);
@@ -52,7 +57,8 @@ router.get('/bullish-breakout', async (req, res) => {
       }
     }
     const tags = [regime.btcEma50_4h && 'B50', regime.coinEma20_1d && 'E20d', regime.coinMacd4h && 'MACD',
-      regime.btcEma20_1dRising && 'BTCd', regime.topGainers > 0 && `T${regime.topGainers}`].filter(Boolean);
+      regime.btcEma20_1dRising && 'BTCd', regime.topGainers > 0 && `T${regime.topGainers}`,
+      regime.coinEma200_4h && 'E200', regime.marketBreadth && `AMP${regime.breadthMinPct}${regime.breadthRising ? '↑' : ''}`].filter(Boolean);
     res.json({
       ...result,
       name: `${result.name}|${tags.join('+')}`,
@@ -63,6 +69,30 @@ router.get('/bullish-breakout', async (req, res) => {
     const badRequest = /inválido|deve estar/.test(err.message);
     if (!badRequest) console.error('[bullish-breakout]', err.message);
     res.status(badRequest ? 400 : 502).json({ error: err.message });
+  }
+});
+
+// GET /services/bullish-breakout/market-breadth[?fromMs=]
+// Amplitude do mercado (marketBreadth.js): % dos pares USDT acima da EMA120 4h, um ponto por candle 4h
+// fechado. `fromMs` = de quando a série precisa começar (caixa Price action do gráfico; até ~150 dias).
+// Devolve { series: [{ openTime, pct }], now: { pct, prevPct, change, at }, symbols, computedAt, emaPeriod }.
+// 1ª chamada de cada candle 4h busca ~400 pares (pode levar uns segundos); depois sai do cache.
+router.get('/bullish-breakout/market-breadth', async (req, res) => {
+  try {
+    const { getBreadthSeries, breadthAt } = require('../bot/breakout-auto/marketBreadth');
+    const fromMs = Number(req.query.fromMs);
+    const data = await getBreadthSeries({ sinceMs: Number.isFinite(fromMs) && fromMs > 0 ? fromMs : null });
+    const from = Number.isFinite(fromMs) && fromMs > 0 ? fromMs - 8 * 86_400_000 : 0;
+    res.json({
+      series: data.series.filter((p) => p.openTime >= from).map(({ openTime, pct }) => ({ openTime, pct })),
+      now: breadthAt(data.series, Date.now()),
+      symbols: data.symbols,
+      computedAt: data.computedAt,
+      emaPeriod: data.emaPeriod,
+    });
+  } catch (err) {
+    console.error('[bullish-breakout/market-breadth]', err.message);
+    res.status(502).json({ error: err.message });
   }
 });
 

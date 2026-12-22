@@ -259,7 +259,8 @@ function buildSummary(value, t) {
     const cp = ` · fecha ≥ ${Math.round(Number(value.minClosePos ?? 0.4) * 100)}%`;
     const rg = value.regime ?? {};
     const mkt = [rg.btcEma50_4h && 'BTC>EMA50 4h', rg.coinEma20_1d && 'moeda>EMA20 1d', rg.coinMacd4h && 'MACD 4h>0',
-      rg.btcEma20_1dRising && 'EMA20 1d BTC subindo', Number(rg.topGainers) > 0 && `top ${rg.topGainers}`].filter(Boolean);
+      rg.btcEma20_1dRising && 'EMA20 1d BTC subindo', Number(rg.topGainers) > 0 && `top ${rg.topGainers}`,
+      rg.coinEma200_4h && 'moeda>EMA200 4h', rg.marketBreadth && `amplitude ≥ ${rg.breadthMinPct ?? 40}%${rg.breadthRising !== false ? ' ↑' : ''}`].filter(Boolean);
     const npat = Array.isArray(value.bullishPatterns) && value.candlePatterns !== false ? ` (${value.bullishPatterns.length} padrões)` : '';
     return `${t('ind.bullish_breakout')} — alerta ≥ ${value.minBodyPct ?? '5'}%${rule}${npat} ${Number(value.minVolumeRatio ?? 0) > 0 ? ` · volume ≥ ${value.minVolumeRatio}×` : ''}${cp}${Number(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT) > 0 ? ` · vol 24h ≥ ${vol24hLabel(value.minVolume24h ?? BREAKOUT_VOL24H_DEFAULT)}` : ''}${brk}${mkt.length ? ` · ${mkt.join(' · ')}` : ''} · ${candle} · ${first} · ${ivLabel}`;
   }

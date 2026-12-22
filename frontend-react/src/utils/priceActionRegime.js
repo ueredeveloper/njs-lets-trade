@@ -37,6 +37,10 @@ const D1 = 86_400_000;
  * `regime` pode ser um OBJETO { btcEma50_4h, coinEma20_1d, coinMacd4h, btcEma20_1dRising } ou um dos
  * modos antigos em string (+ bearGuard 'btcE20' = btcEma20_1dRising).
  */
+// Chaves liga/desliga (as demais do objeto são parâmetros: breadthMinPct, breadthRising).
+export const REGIME_FLAG_KEYS = ['btcEma50_4h', 'coinEma20_1d', 'coinMacd4h', 'btcEma20_1dRising', 'coinEma200_4h', 'marketBreadth'];
+const BREADTH_DEFAULT_MIN = 40;
+
 export function regimeFlags(regime, bearGuard = 'off') {
   if (regime && typeof regime === 'object') {
     return {
@@ -44,6 +48,11 @@ export function regimeFlags(regime, bearGuard = 'off') {
       coinEma20_1d: !!regime.coinEma20_1d,
       coinMacd4h: !!regime.coinMacd4h,
       btcEma20_1dRising: !!regime.btcEma20_1dRising || bearGuard === 'btcE20',
+      // v1.207.0 — EMA200 4h da moeda e amplitude do mercado (backend/bot/breakout-auto/marketBreadth.js).
+      coinEma200_4h: !!regime.coinEma200_4h,
+      marketBreadth: !!regime.marketBreadth,
+      breadthMinPct: Number.isFinite(Number(regime.breadthMinPct)) ? Number(regime.breadthMinPct) : BREADTH_DEFAULT_MIN,
+      breadthRising: regime.breadthRising !== false,
     };
   }
   return {
@@ -51,16 +60,27 @@ export function regimeFlags(regime, bearGuard = 'off') {
     coinEma20_1d: regime === 'btcD1' || regime === 'btcD1Macd',
     coinMacd4h: regime === 'btcMacd' || regime === 'btcD1Macd',
     btcEma20_1dRising: bearGuard === 'btcE20',
+    coinEma200_4h: false,
+    marketBreadth: false,
+    breadthMinPct: BREADTH_DEFAULT_MIN,
+    breadthRising: true,
   };
 }
 
 /** Algum filtro ligado? */
-export const regimeActive = (regime, bearGuard = 'off') => Object.values(regimeFlags(regime, bearGuard)).some(Boolean);
+export const regimeActive = (regime, bearGuard = 'off') => {
+  const f = regimeFlags(regime, bearGuard);
+  return REGIME_FLAG_KEYS.some((k) => f[k]);
+};
 
-/** Quais séries o filtro precisa: { btc4h, coin4h, coin1d, btc1d } (true = buscar). */
+/** Quais séries o filtro precisa: { btc4h, coin4h, coin1d, btc1d, breadth } (true = buscar);
+ *  `coin4hPad` = candles 4h de folga antes da caixa (EMA200 precisa de mais que o MACD). */
 export function regimeNeeds(regime, bearGuard = 'off') {
   const f = regimeFlags(regime, bearGuard);
-  return { btc1d: f.btcEma20_1dRising, btc4h: f.btcEma50_4h, coin4h: f.coinMacd4h, coin1d: f.coinEma20_1d };
+  return {
+    btc1d: f.btcEma20_1dRising, btc4h: f.btcEma50_4h, coin4h: f.coinMacd4h || f.coinEma200_4h, coin1d: f.coinEma20_1d,
+    breadth: f.marketBreadth, coin4hPad: f.coinEma200_4h ? 400 : 120,
+  };
 }
 
 /** EMA semeada com a SMA dos `period` primeiros (igual ao technicalindicators). */
@@ -108,16 +128,21 @@ function lastClosedIdx(cs, iv, t) {
 export function buildRegimeCheck(regime, ctx = {}, bearGuard = 'off') {
   if (!regimeActive(regime, bearGuard)) return () => ({ ok: true });
   const need = regimeNeeds(regime, bearGuard);
+  const flags = regimeFlags(regime, bearGuard);
   const bd = norm(ctx.btc1d);
   const bdEma = need.btc1d ? ema(bd.map((c) => c.close), 20) : [];
   const btc = norm(ctx.btc4h);
   const btcEma = ema(btc.map((c) => c.close), 50);
   const c4 = norm(ctx.coin4h);
-  const hist = need.coin4h ? macdHist(c4.map((c) => c.close)) : [];
+  const hist = flags.coinMacd4h ? macdHist(c4.map((c) => c.close)) : [];
   const d1 = norm(ctx.coin1d);
   const d1Ema = need.coin1d ? ema(d1.map((c) => c.close), 20) : [];
+  const e200 = flags.coinEma200_4h ? ema(c4.map((c) => c.close), 200) : [];
+  // Amplitude: [{ openTime, pct }] por candle 4h (GET /services/bullish-breakout/market-breadth).
+  const br = (ctx.breadth ?? []).map((p) => ({ openTime: Number(p.openTime), pct: Number(p.pct) }))
+    .filter((p) => Number.isFinite(p.openTime) && Number.isFinite(p.pct)).sort((a, b) => a.openTime - b.openTime);
   const missing = (need.btc4h && !btc.length) || (need.coin4h && !c4.length) || (need.coin1d && !d1.length)
-    || (need.btc1d && !bd.length);
+    || (need.btc1d && !bd.length) || (need.breadth && !br.length);
 
   return (closeMs) => {
     if (missing) return { ok: true, pending: true };
@@ -131,7 +156,7 @@ export function buildRegimeCheck(regime, ctx = {}, bearGuard = 'off') {
       if (b < 0 || btcEma[b] == null) return { ok: true, pending: true };
       if (!(btc[b].close > btcEma[b])) return { ok: false, reason: 'BTC < EMA50 4h' };
     }
-    if (need.coin4h) {
+    if (flags.coinMacd4h) {
       const i = lastClosedIdx(c4, H4, closeMs);
       if (i < 0 || hist[i] == null) return { ok: true, pending: true };
       if (!(hist[i] > 0)) return { ok: false, reason: 'MACD 4h ≤ 0' };
@@ -140,6 +165,23 @@ export function buildRegimeCheck(regime, ctx = {}, bearGuard = 'off') {
       const i = lastClosedIdx(d1, D1, closeMs);
       if (i < 0 || d1Ema[i] == null) return { ok: true, pending: true };
       if (!(d1[i].close > d1Ema[i])) return { ok: false, reason: 'abaixo EMA20 1d' };
+    }
+    if (flags.coinEma200_4h) {
+      const i = lastClosedIdx(c4, H4, closeMs);
+      if (i < 0 || e200[i] == null) return { ok: true, pending: true };
+      if (!(c4[i].close > e200[i])) return { ok: false, reason: 'abaixo EMA200 4h' };
+    }
+    if (flags.marketBreadth) {
+      // Mesma regra do bot (marketBreadth.js#breadthAt): ponto do último 4h fechado e o de 7 dias antes.
+      const j = lastClosedIdx(br, H4, closeMs);
+      if (j < 0 || closeMs - (br[j].openTime + H4) > 2 * H4) return { ok: true, pending: true };
+      const cur = br[j].pct;
+      if (cur < flags.breadthMinPct) return { ok: false, reason: `amplitude ${cur.toFixed(0)}% < ${flags.breadthMinPct}%` };
+      if (flags.breadthRising) {
+        const k = lastClosedIdx(br, H4, br[j].openTime + H4 - 7 * D1);
+        if (k < 0 || br[j].openTime - br[k].openTime < 7 * D1 - H4) return { ok: true, pending: true };
+        if (!(cur > br[k].pct)) return { ok: false, reason: `amplitude caindo (${br[k].pct.toFixed(0)}% → ${cur.toFixed(0)}%)` };
+      }
     }
     return { ok: true };
   };

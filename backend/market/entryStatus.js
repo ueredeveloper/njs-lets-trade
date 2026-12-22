@@ -13,13 +13,14 @@
 
 const fetchKlines = require('../binance/fetchKlines');
 const { evaluateRegime, checkMarketRegime } = require('../bot/breakout-auto/marketRegime');
+const { getBreadthSeries } = require('../bot/breakout-auto/marketBreadth');
 const { candleMetrics, buildEntryCriteria } = require('../bot/breakout-auto/entryCriteria');
 const { findRecentBreakout } = require('./bullishBreakoutScanner');
 
 const LIVE_TTL_MS = 45_000;
 const CONCURRENCY = 6;
 const KLINES = 120; // cobre MACD/EMA50 4h e o histórico do candle
-const REGIME_KEYS = ['btcEma50_4h', 'coinEma20_1d', 'coinMacd4h', 'btcEma20_1dRising'];
+const REGIME_KEYS = ['btcEma50_4h', 'coinEma20_1d', 'coinMacd4h', 'btcEma20_1dRising', 'coinEma200_4h', 'marketBreadth'];
 const BOUGHT = new Set(['FILLED', 'BRACKETED', 'SELLING', 'OCO_FAILED', 'SOLD', 'CLOSED_TARGET', 'CLOSED_STOP']);
 
 const cache = new Map(); // chave → { at, ttl, data }
@@ -69,18 +70,20 @@ async function recomputeClosed(order) {
     const rgCfg = cc.regime ?? null;
     const end = cc.closeAt - 1;
     const any = (...ks) => rgCfg && ks.some((k) => rgCfg[k]);
-    const [coin4h, coin1d, btc4h, btc1d] = await Promise.all([
-      fetchKlines(order.symbol, cc.interval, KLINES, end),
+    const [coin4h, coin1d, btc4h, btc1d, breadth] = await Promise.all([
+      fetchKlines(order.symbol, cc.interval, any('coinEma200_4h') ? Math.max(KLINES, 400) : KLINES, end),
       any('coinEma20_1d') ? fetchKlines(order.symbol, '1d', 40, end) : null,
       any('btcEma50_4h') ? fetchKlines('BTCUSDT', '4h', KLINES, end) : null,
       any('btcEma20_1dRising') ? fetchKlines('BTCUSDT', '1d', 60, end) : null,
+      // Amplitude: a série em cache cobre ~30 dias; ordem mais antiga fica "sem dado".
+      any('marketBreadth') ? getBreadthSeries().then((d) => d.series).catch(() => null) : null,
     ]);
     const m = Number(coin4h[coin4h.length - 1]?.openTime) === cc.candleOpenTime
       ? candleMetrics(coin4h, { lookback: opts.lookback ?? 20, bullishPatterns: cc.bullishPatterns ?? null }) : null;
     let checks = [];
     if (rgCfg) {
-      const only = Object.fromEntries(REGIME_KEYS.map((k) => [k, !!rgCfg[k]]));
-      checks = evaluateRegime({ coin4h, coin1d, btc4h, btc1d }, cc.closeAt, only).checks;
+      const only = { ...Object.fromEntries(REGIME_KEYS.map((k) => [k, !!rgCfg[k]])), breadthMinPct: rgCfg.breadthMinPct, breadthRising: rgCfg.breadthRising };
+      checks = evaluateRegime({ coin4h, coin1d, btc4h, btc1d, breadth }, cc.closeAt, only).checks;
       if (rgCfg.topGainers > 0) {
         // O ranking do momento não dá pra refazer depois — só o que ficou gravado.
         const rank = cc.closeCheck?.regime?.gainerRank ?? cc.detected?.regime?.gainerRank ?? null;

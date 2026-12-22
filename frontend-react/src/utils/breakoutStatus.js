@@ -63,6 +63,13 @@ export function describeCriterion({ key, ok, value, need }) {
       detail: typeof value === 'string' ? (BULLISH_PATTERN_PT[value] ?? value) : value != null ? signed(value) : none,
     };
     case 'topGainers': return { label: `Entre as ${need} maiores altas 24h`, detail: value != null ? `#${value}` : ok == null ? 'sem dado' : 'fora da lista' };
+    case 'marketBreadth': {
+      const rising = typeof need === 'string' && need.endsWith('↑');
+      return {
+        label: `Amplitude do mercado ≥ ${parseFloat(need)}%${rising ? ' e subindo em 7 dias' : ''}`,
+        detail: value != null ? `${n(value, 0)}% dos pares acima da EMA120 4h` : none,
+      };
+    }
     case 'coinMacd4h': return { label: regimeLabel(key), detail: value != null ? Number(value).toPrecision(2).replace('.', ',') : none };
     default: return { label: regimeLabel(key), detail: value != null ? signed(value) : none };
   }

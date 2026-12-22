@@ -512,6 +512,15 @@ moeda; candle aberto ou favorita sem sinal = prévia ao vivo; ordem antiga = rec
 (`breakout-auto/entryCriteria.js`), candle OHLCV, `risePct`, `closePos`, `volumeRatio`, `breakoutPct`, padrão de alta/baixa e
 todos os filtros de mercado ligados (`marketRegime.js` → `checks`, não só o 1º que barrou). NÃO gravado: moeda barrada ainda
 na varredura (filtro de mercado / máx. de ordens) — essa só aparece no log do bot.
+**Amplitude do mercado + EMA200 4h (v1.207.0, DESLIGADOS por padrão):** dois filtros de mercado novos no
+`regime` (bot, watcher no fechamento, Analisar indicadores, caixa Price action, Configurações e barra de status):
+`coinEma200_4h` (moeda acima da EMA200 4h; candle aberto conta na varredura, igual ao MACD) e `marketBreadth` —
+% dos pares USDT da Binance (sem stablecoin/ação tokenizada) acima da própria EMA120 4h ≥ `breadthMinPct` (40) e,
+com `breadthRising` (padrão sim), maior que 7 dias antes. `breakout-auto/marketBreadth.js` (~400 fetches de klines,
+cache até o próximo candle 4h fechar; >20% falhando = erro → não compra), rota `GET /services/bullish-breakout/market-breadth[?fromMs=]`
+(série pra caixa do gráfico + valor de agora pra luz de Configurações). Estudo 21/12/2026 (406 pares, ~250 dias 4h,
+regra real do bot, +15%/−30%): sem filtro −1,8%/trade; ≥ 40% +2,0%; ≥ 40% e subindo +5,2% (barrou nov/dez). Só pares
+listados hoje (viés de sobrevivência). Testes: `market-breadth.test.js`.
 **Seta do sinal no favorito B (v1.180.0):** clicar numa moeda do favorito Binance desenha a seta amarela
 no candle 4h de cada Explosão automática, com ou sem entrada — `GET /services/bullish-breakout/signals?symbol=`
 junta as ordens do automático (`manual_oco_orders`, desfecho pelo status/erro: sem saldo, padrão de baixa…)

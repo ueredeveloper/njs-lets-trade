@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getPriceActionConfig, savePriceActionConfig, getPriceActionMarketState } from '../services/api';
+import { getPriceActionConfig, savePriceActionConfig, getPriceActionMarketState, getMarketBreadth } from '../services/api';
 import CandlePatternIcon from './CandlePatternIcon';
-import { ALERT_LABEL, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, priceActionRuleSteps, BULLISH_PATTERN_FIELDS, REGIME_FIELDS } from '../constants/priceActionFields';
+import { ALERT_LABEL, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, priceActionRuleSteps, BULLISH_PATTERN_FIELDS, REGIME_FIELDS, BREADTH_MIN_OPTIONS, BREADTH_MIN_DEFAULT } from '../constants/priceActionFields';
 
 // Configurações → Price action: config do bot "Explosão de Alta automática"
 // (backend/bot/breakout-auto/priceActionConfig.js), gravada em price_action_bot_config pelo botão
@@ -74,21 +74,32 @@ export default function PriceActionSettings({ open, inp }) {
   const [market, setMarket] = useState(null);
   const [marketErr, setMarketErr] = useState('');
   const [marketLoading, setMarketLoading] = useState(false);
+  // Amplitude do mercado AGORA (GET /bullish-breakout/market-breadth) — busca à parte: a 1ª do candle 4h
+  // confere ~400 pares e demora, não pode atrasar as outras luzes.
+  const [breadth, setBreadth] = useState(null);
+  const [breadthErr, setBreadthErr] = useState('');
   const mTop = cfg?.regime?.topGainers > 0 ? cfg.regime.topGainers : 40;
   const mVol = cfg?.regime?.minVolume24h ?? 1_000_000;
   const fetchMarket = (fresh) => getPriceActionMarketState({ topGainers: mTop, minVolume24h: mVol, fresh })
     .then((m) => { setMarket(m); setMarketErr(''); })
     .catch((err) => setMarketErr(err.message));
   // Botão "atualizar" (ignora o cache de 3 min do backend).
+  const fetchBreadth = () => getMarketBreadth()
+    .then((b) => { setBreadth(b.now ?? null); setBreadthErr(b.now ? '' : 'sem dado'); })
+    .catch((err) => setBreadthErr(err.message));
   const loadMarket = () => {
     setMarketLoading(true);
-    fetchMarket(true).finally(() => setMarketLoading(false));
+    Promise.all([fetchMarket(true), fetchBreadth()]).finally(() => setMarketLoading(false));
   };
   const hasCfg = !!cfg;
   useEffect(() => {
     if (!open || !hasCfg) return;
     fetchMarket(false);
   }, [open, hasCfg, mTop, mVol]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!open || !hasCfg) return;
+    fetchBreadth();
+  }, [open, hasCfg]);
 
   useEffect(() => {
     if (!open || cfg) return;
@@ -121,8 +132,18 @@ export default function PriceActionSettings({ open, inp }) {
   if (!cfg) return <p className="text-[10px] text-p5/40">Carregando…</p>;
 
   const rg = cfg.regime;
+  const bMin = Number(rg.breadthMinPct ?? BREADTH_MIN_DEFAULT);
+  const bRising = rg.breadthRising !== false;
+  // Amplitude agora passa com o mínimo/subindo escolhidos? null = sem dado.
+  const breadthOk = !breadth ? null
+    : breadth.pct >= bMin && (!bRising || (breadth.prevPct != null && breadth.pct > breadth.prevPct));
   // Luz de cada filtro: BTC = sim/não do mercado; moeda = quantas das N maiores altas passam agora.
   const marketLight = (key) => {
+    if (key === 'marketBreadth') {
+      if (!breadth) return { ok: null, text: breadthErr ? `indisponível (${breadthErr})` : 'calculando (~400 pares)…' };
+      const prev = breadth.prevPct != null ? ` (há 7 dias ${breadth.prevPct.toFixed(0)}%)` : '';
+      return { ok: breadthOk, text: `${breadth.pct.toFixed(0)}% dos pares acima da EMA120 4h${prev}` };
+    }
     if (!market) return { ok: null, text: marketErr ? 'indisponível' : '' };
     if (key === 'btcEma50_4h') return { ok: market.btcEma50_4h.ok, text: `BTC ${sgPct(market.btcEma50_4h.value)} vs. EMA50 4h` };
     if (key === 'btcEma20_1dRising') return { ok: market.btcEma20_1dRising.ok, text: `EMA20 1d do BTC ${sgPct(market.btcEma20_1dRising.value)} em 5 dias` };
@@ -341,6 +362,21 @@ export default function PriceActionSettings({ open, inp }) {
               </Check>
             );
           })}
+          {rg.marketBreadth && (
+            <div className="grid grid-cols-2 gap-2 pl-5">
+              <Field label="Amplitude mínima">
+                <select className={field} value={bMin} onChange={(e) => patchRegime({ breadthMinPct: Number(e.target.value) })}>
+                  {[...new Set([...BREADTH_MIN_OPTIONS, bMin])].sort((a, b) => a - b).map((v) => <option key={v} value={v}>{v}%</option>)}
+                </select>
+              </Field>
+              <Field label="Subindo em 7 dias">
+                <select className={field} value={bRising ? '1' : '0'} onChange={(e) => patchRegime({ breadthRising: e.target.value === '1' })}>
+                  <option value="1">sim</option>
+                  <option value="0">não exigir</option>
+                </select>
+              </Field>
+            </div>
+          )}
           {/* Ranking de alta 24h da Binance — 0 = desligado; religar volta no último top escolhido. */}
           <Check
             checked={rg.topGainers > 0}
@@ -378,8 +414,10 @@ export default function PriceActionSettings({ open, inp }) {
               </p>
             );
           }
-          const btcOk = (!rg.btcEma50_4h || market.btcEma50_4h.ok) && (!rg.btcEma20_1dRising || market.btcEma20_1dRising.ok);
-          const pass = market.coins.filter((c) => (!rg.coinEma20_1d || c.coinEma20_1d) && (!rg.coinMacd4h || c.coinMacd4h));
+          const btcOk = (!rg.btcEma50_4h || market.btcEma50_4h.ok) && (!rg.btcEma20_1dRising || market.btcEma20_1dRising.ok)
+            && (!rg.marketBreadth || breadthOk === true);
+          const pass = market.coins.filter((c) => (!rg.coinEma20_1d || c.coinEma20_1d) && (!rg.coinMacd4h || c.coinMacd4h)
+            && (!rg.coinEma200_4h || c.coinEma200_4h));
           const n = btcOk ? pass.length : 0;
           return (
             <div className="mt-2 rounded px-2 py-1.5 text-[10px] leading-snug flex items-start gap-2" style={{ background: n > 0 ? '#0f2a1c' : '#2a1212' }}>
@@ -388,7 +426,7 @@ export default function PriceActionSettings({ open, inp }) {
                 <span className={n > 0 ? 'text-emerald-300' : 'text-red-300'}>
                   Agora: {n} de {market.coins.length} das maiores altas passariam em todos os filtros marcados
                 </span>
-                {!btcOk && <span className="block text-p5/50">o BTC barra tudo enquanto um filtro do BTC estiver vermelho</span>}
+                {!btcOk && <span className="block text-p5/50">o mercado barra tudo enquanto um filtro do BTC ou a amplitude estiver vermelho</span>}
                 {btcOk && pass.length > 0 && (
                   <span className="block text-p5/50 truncate" title={pass.map((c) => c.symbol).join(', ')}>
                     {pass.slice(0, 8).map((c) => c.symbol.replace(/USDT$/, '')).join(', ')}{pass.length > 8 ? ` +${pass.length - 8}` : ''}
@@ -407,6 +445,8 @@ export default function PriceActionSettings({ open, inp }) {
         <p className="text-[10px] text-p5/40 mt-2 leading-relaxed">
           Conferidos na varredura e de novo no fechamento do candle, só com candles 4h/1d já fechados. Falha ao buscar dados = não compra.
           Estudo (caixa Price action, 1000 candles 4h, +15%/−30%): 77 moedas +5,6%/trade; 20 maiores altas +6,9%; 40 +5,0% (com taxa).
+          Amplitude (estudo 21/12/2026, 406 pares, ~250 dias, regra atual do bot): sem filtro −1,8%/trade; ≥ 40% +2,0%; ≥ 40% e subindo
+          em 7 dias +5,2% (barrou nov/dez). Só conta os pares listados hoje.
         </p>
       </Card>
 

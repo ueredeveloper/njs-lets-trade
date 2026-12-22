@@ -36,5 +36,12 @@ export const REGIME_FIELDS = [
   { key: 'coinEma20_1d', label: 'Moeda acima da EMA20 1d', hint: 'fechamento diário da moeda acima da média de 20 dias' },
   { key: 'coinMacd4h', label: 'MACD 4h da moeda > 0', hint: 'histograma MACD(12,26,9) 4h positivo' },
   { key: 'btcEma20_1dRising', label: 'Período de baixa: EMA20 1d do BTC subindo', hint: 'só entra com a EMA20 diária do BTC acima da de 5 dias antes' },
+  // v1.207.0 — desligados por padrão (estudo 21/12/2026, backend/bot/breakout-auto/marketBreadth.js).
+  { key: 'coinEma200_4h', label: 'Moeda acima da EMA200 4h', hint: 'tendência de fundo da moeda em alta (~33 dias)' },
+  { key: 'marketBreadth', label: 'Amplitude do mercado', hint: '% dos pares USDT da Binance acima da própria EMA120 4h (~20 dias): mínimo e, se marcado, subindo em 7 dias' },
 ];
+
+// Amplitude do mercado (regime.breadthMinPct / regime.breadthRising) — padrão 40% e subindo.
+export const BREADTH_MIN_OPTIONS = [20, 30, 40, 50, 60];
+export const BREADTH_MIN_DEFAULT = 40;
 

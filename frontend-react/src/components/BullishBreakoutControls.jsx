@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import CandlePatternIcon from './CandlePatternIcon';
-import { ALERT_LABEL, BULLISH_PATTERN_FIELDS, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, REGIME_FIELDS, priceActionRuleSteps } from '../constants/priceActionFields';
+import { ALERT_LABEL, BREADTH_MIN_DEFAULT, BREADTH_MIN_OPTIONS, BULLISH_PATTERN_FIELDS, FIRST_OF_MOVE_DEFAULT, FIRST_OF_MOVE_OPTIONS, MAX_BODY_LABEL, PATTERNS_LABEL, REGIME_FIELDS, priceActionRuleSteps } from '../constants/priceActionFields';
 import {
   BREAKOUT_BODY_OPTIONS, BREAKOUT_MAXBODY_OPTIONS, BREAKOUT_VOLUME_OPTIONS, BREAKOUT_VOL24H_OPTIONS, BREAKOUT_VOL24H_DEFAULT,
   BREAKOUT_CLOSEPOS_OPTIONS, BREAKOUT_TOP_OPTIONS, ALL_BULLISH_PATTERNS,
@@ -114,6 +114,10 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
     btcEma20_1dRising: !!src.regime?.btcEma20_1dRising,
     topGainers: num(src.regime?.topGainers ?? 0),
     regimeVolume: num(src.regime?.minVolume24h ?? 1_000_000),
+    coinEma200_4h: !!src.regime?.coinEma200_4h,
+    marketBreadth: !!src.regime?.marketBreadth,
+    breadthMinPct: num(src.regime?.breadthMinPct ?? BREADTH_MIN_DEFAULT),
+    breadthRising: src.regime?.breadthRising !== false,
   });
   const v = view(value);
   const b = bot ? view(bot.defaults) : {};
@@ -123,7 +127,8 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
   // Filtro que não age não conta: padrões e corpo máximo com "só corpo", volume do ranking com o ranking desligado.
   const patternsDiffer = !!botPatterns && v.candlePatterns && ALL_BULLISH_PATTERNS.some((k) => patterns.includes(k) !== botPatterns.includes(k));
   const intervalDiffers = !!bot && (value.intervals ?? []).join() !== bot.defaults.intervals.join();
-  const diffs = !bot ? 0 : Object.keys(v).filter((k) => v[k] !== b[k] && !(k === 'regimeVolume' && v.topGainers === '0') && !(k === 'maxBodyPct' && !v.candlePatterns) && !(k === 'firstOfMoveCandles' && !v.firstOfMove)).length
+  const diffs = !bot ? 0 : Object.keys(v).filter((k) => v[k] !== b[k] && !(k === 'regimeVolume' && v.topGainers === '0') && !(k === 'maxBodyPct' && !v.candlePatterns) && !(k === 'firstOfMoveCandles' && !v.firstOfMove)
+    && !((k === 'breadthMinPct' || k === 'breadthRising') && !v.marketBreadth)).length
     + (patternsDiffer ? 1 : 0) + (intervalDiffers ? 1 : 0);
 
   const set = (p) => onChange((cur) => ({ ...cur, ...p }));
@@ -182,6 +187,15 @@ export default function BullishBreakoutControls({ value, onChange, t }) {
             <RadioField key={f.key} inline label={f.label} hint={f.hint} value={v[f.key]} bot={b[f.key]}
               options={YES_NO} onChange={(x) => setRegime({ [f.key]: x })} />
           ))}
+          {v.marketBreadth && (
+            <>
+              <RadioField label="Amplitude mínima" hint="Na hora da checagem; a 1ª busca do candle 4h confere ~400 pares e leva uns segundos"
+                value={v.breadthMinPct} bot={b.breadthMinPct}
+                options={opts(BREADTH_MIN_OPTIONS, v.breadthMinPct, (o) => `${o}%`)} onChange={(x) => setRegime({ breadthMinPct: Number(x) })} />
+              <RadioField inline label="Amplitude subindo em 7 dias" value={v.breadthRising} bot={b.breadthRising}
+                options={YES_NO} onChange={(x) => setRegime({ breadthRising: x })} />
+            </>
+          )}
           <RadioField label="Entre as maiores altas 24h da Binance" value={v.topGainers} bot={b.topGainers}
             options={opts(BREAKOUT_TOP_OPTIONS, v.topGainers, (o) => (Number(o) > 0 ? `Top ${o}` : 'Não'))}
             onChange={(x) => setRegime({ topGainers: Number(x) })} />

@@ -88,6 +88,11 @@ function normalizePriceActionConfig(raw = {}) {
       // 0 = desligado
       topGainers: Math.trunc(num(r.topGainers, d.regime.topGainers, 0, 500)),
       minVolume24h: num(r.minVolume24h, d.regime.minVolume24h, 0, 1e10),
+      // v1.207.0 — desligados por padrão (marketBreadth.js / marketRegime.js).
+      coinEma200_4h: bool(r.coinEma200_4h, d.regime.coinEma200_4h),
+      marketBreadth: bool(r.marketBreadth, d.regime.marketBreadth),
+      breadthMinPct: num(r.breadthMinPct, d.regime.breadthMinPct, 0, 100),
+      breadthRising: bool(r.breadthRising, d.regime.breadthRising),
     },
     onDrop: {
       mode: ON_DROP_MODES.includes(raw.onDrop?.mode) ? raw.onDrop.mode : d.onDrop.mode,

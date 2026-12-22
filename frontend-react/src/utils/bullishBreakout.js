@@ -44,6 +44,10 @@ function botBreakoutDefaults(pa) {
       btcEma20_1dRising: !!pa.regime?.btcEma20_1dRising,
       topGainers: Number(pa.regime?.topGainers ?? 0),
       minVolume24h: Number(pa.regime?.minVolume24h ?? 1_000_000),
+      coinEma200_4h: !!pa.regime?.coinEma200_4h,
+      marketBreadth: !!pa.regime?.marketBreadth,
+      breadthMinPct: Number(pa.regime?.breadthMinPct ?? 40),
+      breadthRising: pa.regime?.breadthRising !== false,
     },
   };
 }
